@@ -55,10 +55,8 @@ class MiniPlayerBar extends ConsumerWidget {
                   padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
                   child: Row(
                     children: [
-                      if (!player.skipThumbnails) ...[
-                        _MiniThumbnail(thumbnailUrl: track.thumbnailUrl),
-                        const SizedBox(width: 12),
-                      ],
+                      _MiniThumbnail(thumbnailUrl: track.thumbnailUrl),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

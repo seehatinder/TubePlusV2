@@ -17,6 +17,7 @@ class LocalStorageService {
   static const _kRecentQueries = 'tp_recent_queries';
   static const _kStreamProxyUrl = 'tp_stream_proxy_url';
   static const _kLastPlayerState = 'tp_last_player_state';
+  static const _kDeleteWithoutConfirm = 'tp_delete_without_confirm';
 
   Future<ThemeMode> loadThemeMode() async {
     final prefs = await SharedPreferences.getInstance();
@@ -149,6 +150,16 @@ class LocalStorageService {
   Future<void> saveStreamProxyUrl(String url) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kStreamProxyUrl, url);
+  }
+
+  Future<bool> loadDeleteWithoutConfirm() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kDeleteWithoutConfirm) ?? false;
+  }
+
+  Future<void> saveDeleteWithoutConfirm(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kDeleteWithoutConfirm, value);
   }
 
   Future<void> saveLastPlayerState({

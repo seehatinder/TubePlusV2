@@ -342,17 +342,6 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
                     ),
                 ],
               ),
-              const SizedBox(height: 6),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Skip Thumbnails'),
-                subtitle: const Text(
-                  'Hide network images on Discover, Player, Playlists & MiniPlayer',
-                ),
-                value: player.skipThumbnails,
-                onChanged: (v) =>
-                    ref.read(playerProvider.notifier).setSkipThumbnails(v),
-              ),
               const SizedBox(height: 12),
               Text('AUDIO STREAM SERVER', style: textTheme.labelSmall),
               const SizedBox(height: 8),

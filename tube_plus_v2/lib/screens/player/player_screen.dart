@@ -193,18 +193,6 @@ class PlayerScreen extends ConsumerWidget {
                     onChanged: (p) =>
                         ref.read(playerProvider.notifier).setDataSaverPreset(p),
                   ),
-                  const SizedBox(height: 6),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text('Skip Thumbnails'),
-                    subtitle: const Text(
-                      'Hide artwork across Discover, Player, Playlists & MiniPlayer',
-                    ),
-                    value: player.skipThumbnails,
-                    onChanged: (v) =>
-                        ref.read(playerProvider.notifier).setSkipThumbnails(v),
-                  ),
                 ],
               ),
             ),

@@ -22,6 +22,28 @@ class OfflineScreen extends ConsumerStatefulWidget {
 class _OfflineScreenState extends ConsumerState<OfflineScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
+  bool _deleteWithoutConfirm = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDeletePref();
+  }
+
+  Future<void> _loadDeletePref() async {
+    final saved =
+        await ref.read(localStorageServiceProvider).loadDeleteWithoutConfirm();
+    if (mounted) {
+      setState(() => _deleteWithoutConfirm = saved);
+    }
+  }
+
+  Future<void> _setDeleteWithoutConfirm(bool value) async {
+    setState(() => _deleteWithoutConfirm = value);
+    await ref
+        .read(localStorageServiceProvider)
+        .saveDeleteWithoutConfirm(value);
+  }
 
   @override
   void dispose() {
@@ -179,6 +201,14 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('Delete without confirming'),
+                  value: _deleteWithoutConfirm,
+                  onChanged: _setDeleteWithoutConfirm,
+                ),
               ],
             ),
           ),
@@ -228,7 +258,13 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                           showAddToPlaylistDialog(context, track: song),
                       onPlayNext: () =>
                           ref.read(playerProvider.notifier).playNext(song),
-                      onDelete: () => _confirmDeleteSong(song),
+                      onDelete: () {
+                        if (_deleteWithoutConfirm) {
+                          ref.read(offlineProvider.notifier).deleteSong(song.id);
+                        } else {
+                          _confirmDeleteSong(song);
+                        }
+                      },
                     );
                   },
                 ),
