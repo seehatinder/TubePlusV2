@@ -249,6 +249,9 @@ Future<ProgressiveDownloadHandle?> startProgressiveStreamToFile({
     await sub.cancel();
     try {
       await raf.close();
+      if (!isDone && await file.exists()) {
+        await file.delete();
+      }
     } catch (_) {}
     if (!updates.isClosed) {
       updates.add(null);

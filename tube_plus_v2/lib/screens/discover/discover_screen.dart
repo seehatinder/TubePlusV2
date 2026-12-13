@@ -422,6 +422,16 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                       : () => ref
                           .read(offlineProvider.notifier)
                           .downloadTrack(item),
+                  onCancelDownload: item.isPlaylist
+                      ? null
+                      : () => ref
+                          .read(offlineProvider.notifier)
+                          .cancelDownload(item.id),
+                  onDeleteOffline: item.isPlaylist
+                      ? null
+                      : () => ref
+                          .read(offlineProvider.notifier)
+                          .deleteSong(item.id),
                   onPlay: () {
                     ref.read(playerProvider.notifier).playItem(item);
                     context.go('/player');

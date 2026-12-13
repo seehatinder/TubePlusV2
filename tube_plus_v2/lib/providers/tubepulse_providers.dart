@@ -457,7 +457,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final prevDownload = _activeProgressiveDownload;
     _activeProgressiveDownload = null;
     if (prevDownload != null) {
-      unawaited(prevDownload.cancel());
+      unawaited(prevDownload.closeServer());
     }
 
     // Immediately stop any previous audio so it doesn't keep playing while
@@ -865,15 +865,45 @@ class OfflineNotifier extends Notifier<OfflineState> {
         .show('Imported ${fresh.length} audio file(s) to Offline Library.');
   }
 
+  final Map<String, Future<ProgressiveTrackDownload?>> _inFlightDownloads = {};
+  final Map<String, ProgressiveTrackDownload> _activeHandles = {};
+  final Set<String> _cancelledIds = {};
+
+  /// Cancels an active offline download for [trackId] and clears progress.
+  Future<void> cancelDownload(String trackId) async {
+    _cancelledIds.add(trackId);
+    _inFlightDownloads.remove(trackId);
+    final handle = _activeHandles.remove(trackId);
+    if (state.activeDownload?.trackId == trackId) {
+      setActiveDownload(null);
+    }
+    if (handle != null) {
+      await handle.cancel();
+    }
+  }
+
   /// Starts a single-stream download to offline storage and resolves as soon as
-  /// enough bytes are buffered for parallel local playback.
+  /// enough bytes are buffered for parallel local playback. If the track is
+  /// already downloading, returns the same in-flight download handle.
   Future<ProgressiveTrackDownload?> startProgressiveDownload(
     YouTubeItem item,
-  ) async {
-    if (item.isPlaylist) return null;
+  ) {
+    if (item.isPlaylist) return Future.value(null);
     final existing = state.songs.where((s) => s.id == item.id).firstOrNull;
-    if (existing != null) return null;
+    if (existing != null) return Future.value(null);
 
+    _cancelledIds.remove(item.id);
+    final active = _inFlightDownloads[item.id];
+    if (active != null) return active;
+
+    final future = _beginProgressiveDownload(item);
+    _inFlightDownloads[item.id] = future;
+    return future;
+  }
+
+  Future<ProgressiveTrackDownload?> _beginProgressiveDownload(
+    YouTubeItem item,
+  ) async {
     final player = ref.read(playerProvider);
     setActiveDownload(
       AutoSaveProgress(
@@ -884,48 +914,77 @@ class OfflineNotifier extends Notifier<OfflineState> {
       ),
     );
 
-    final progressive =
-        await ref.read(offlineDownloadServiceProvider).startProgressiveDownload(
-              item,
-              preset: player.dataSaverPreset,
-              streamProxyBaseUrl: player.streamProxyUrl,
-              onProgress: (ratio, mb) {
-                setActiveDownload(
-                  AutoSaveProgress(
-                    trackId: item.id,
-                    title: item.title,
-                    mbDownloaded: mb,
-                    progress: ratio > 0 ? ratio : 0.3,
-                  ),
-                );
-              },
-            );
+    try {
+      final progressive = await ref
+          .read(offlineDownloadServiceProvider)
+          .startProgressiveDownload(
+            item,
+            preset: player.dataSaverPreset,
+            streamProxyBaseUrl: player.streamProxyUrl,
+            onProgress: (ratio, mb) {
+              if (_cancelledIds.contains(item.id)) return;
+              setActiveDownload(
+                AutoSaveProgress(
+                  trackId: item.id,
+                  title: item.title,
+                  mbDownloaded: mb,
+                  progress: ratio > 0 ? ratio : 0.3,
+                ),
+              );
+            },
+          );
 
-    unawaited(
-      progressive.completedItem.then((downloaded) {
-        if (downloaded.isOffline) {
-          saveItem(downloaded);
-          ref
-              .read(usageProvider.notifier)
-              .recordDownloadTraffic(rxBytes: downloaded.fileSizeBytes);
-        }
+      if (_cancelledIds.remove(item.id)) {
+        _inFlightDownloads.remove(item.id);
+        await progressive.cancel();
         if (state.activeDownload?.trackId == item.id) {
           setActiveDownload(null);
         }
-      }).catchError((Object e, StackTrace s) {
-        AppLogger.error(
-          'OfflineDownload',
-          'Progressive download failed for "${item.title}"',
-          e,
-          s,
-        );
-        if (state.activeDownload?.trackId == item.id) {
-          setActiveDownload(null);
-        }
-      }),
-    );
+        return null;
+      }
 
-    return progressive;
+      _activeHandles[item.id] = progressive;
+
+      unawaited(
+        progressive.completedItem.then((downloaded) {
+          _inFlightDownloads.remove(item.id);
+          _activeHandles.remove(item.id);
+          if (downloaded.isOffline) {
+            saveItem(downloaded);
+            ref
+                .read(usageProvider.notifier)
+                .recordDownloadTraffic(rxBytes: downloaded.fileSizeBytes);
+          }
+          if (state.activeDownload?.trackId == item.id) {
+            setActiveDownload(null);
+          }
+        }).catchError((Object e, StackTrace s) {
+          _inFlightDownloads.remove(item.id);
+          _activeHandles.remove(item.id);
+          AppLogger.error(
+            'OfflineDownload',
+            'Progressive download failed for "${item.title}"',
+            e,
+            s,
+          );
+          if (state.activeDownload?.trackId == item.id) {
+            setActiveDownload(null);
+          }
+        }),
+      );
+
+      return progressive;
+    } catch (e) {
+      _inFlightDownloads.remove(item.id);
+      _activeHandles.remove(item.id);
+      if (state.activeDownload?.trackId == item.id) {
+        setActiveDownload(null);
+      }
+      if (_cancelledIds.remove(item.id)) {
+        return null;
+      }
+      rethrow;
+    }
   }
 
   Future<YouTubeItem?> downloadTrack(
@@ -944,47 +1003,21 @@ class OfflineNotifier extends Notifier<OfflineState> {
       return existing;
     }
 
-    final player = ref.read(playerProvider);
-    setActiveDownload(
-      AutoSaveProgress(
-        trackId: item.id,
-        title: item.title,
-        mbDownloaded: 0,
-        progress: 0.05,
-      ),
-    );
-    if (!silentStart) {
-      ref
-          .read(snackBarNoticeProvider.notifier)
-          .show('Downloading "${item.title}" for offline playback…');
-    }
-
     try {
-      final downloaded =
-          await ref.read(offlineDownloadServiceProvider).downloadTrack(
-                item,
-                preset: player.dataSaverPreset,
-                streamProxyBaseUrl: player.streamProxyUrl,
-                onProgress: (ratio, mb) {
-                  setActiveDownload(
-                    AutoSaveProgress(
-                      trackId: item.id,
-                      title: item.title,
-                      mbDownloaded: mb,
-                      progress: ratio > 0 ? ratio : 0.3,
-                    ),
-                  );
-                },
-              );
-      saveItem(downloaded);
-      ref
-          .read(usageProvider.notifier)
-          .recordDownloadTraffic(rxBytes: downloaded.fileSizeBytes);
-      setActiveDownload(null);
-      return downloaded;
+      final progressive = await startProgressiveDownload(item);
+      if (progressive == null) {
+        return state.songs.where((s) => s.id == item.id).firstOrNull;
+      }
+      return await progressive.completedItem;
     } catch (e, s) {
+      if (_cancelledIds.remove(item.id) ||
+          e.toString().contains('Download cancelled')) {
+        return null;
+      }
       AppLogger.error('OfflineDownload', 'Failed saving "${item.title}"', e, s);
-      setActiveDownload(null);
+      if (state.activeDownload?.trackId == item.id) {
+        setActiveDownload(null);
+      }
       ref
           .read(snackBarNoticeProvider.notifier)
           .show('Offline download failed: $e');

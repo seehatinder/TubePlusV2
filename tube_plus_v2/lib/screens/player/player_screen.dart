@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
+import 'package:tube_plus_v2/screens/discover/widgets/add_to_playlist_dialog.dart';
 import 'package:tube_plus_v2/widgets/category_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -91,25 +92,37 @@ class PlayerScreen extends ConsumerWidget {
             if (!track.isOffline) ...[
               IconButton(
                 onPressed: isTrackDownloading
-                    ? null
+                    ? () => ref
+                        .read(offlineProvider.notifier)
+                        .cancelDownload(track.id)
                     : () =>
                         ref.read(offlineProvider.notifier).downloadTrack(track),
                 tooltip: isTrackDownloading
-                    ? 'Downloading Offline…'
+                    ? 'Cancel Download'
                     : isTrackSavedOffline
                         ? 'Saved Offline'
                         : 'Save Offline',
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: isTrackDownloading
                     ? SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          value: trackDownloadProgress > 0
-                              ? trackDownloadProgress
-                              : null,
-                          strokeWidth: 2.2,
-                          color: colorScheme.secondary,
+                        width: 24,
+                        height: 24,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            CircularProgressIndicator(
+                              value: trackDownloadProgress > 0
+                                  ? trackDownloadProgress
+                                  : null,
+                              strokeWidth: 2.2,
+                              color: colorScheme.secondary,
+                            ),
+                            Icon(
+                              Icons.stop_rounded,
+                              size: 13,
+                              color: colorScheme.error,
+                            ),
+                          ],
                         ),
                       )
                     : Icon(
@@ -257,6 +270,18 @@ class PlayerScreen extends ConsumerWidget {
                       color: colorScheme.secondary,
                     ),
                   ],
+                  IconButton(
+                    onPressed: () => showAddToPlaylistDialog(
+                      context,
+                      track: track,
+                    ),
+                    tooltip: 'Add to Playlist',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    icon: const Icon(Icons.playlist_add_rounded),
+                  ),
                 ],
               ),
               const SizedBox(height: 4),
@@ -604,12 +629,24 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
     super.dispose();
   }
 
+  String _effectiveThumbnailUrl() {
+    final raw = widget.track.thumbnailUrl.trim();
+    if (raw.startsWith('//')) return 'https:$raw';
+    if (raw.isNotEmpty) return raw;
+    if (!widget.track.isPlaylist &&
+        !widget.track.isDirectUrl &&
+        widget.track.id.isNotEmpty) {
+      return 'https://i.ytimg.com/vi/${widget.track.id}/hqdefault.jpg';
+    }
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final showArt =
-        !widget.skipThumbnails && widget.track.thumbnailUrl.isNotEmpty;
+    final thumbUrl = _effectiveThumbnailUrl();
+    final showArt = thumbUrl.isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -672,7 +709,7 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
                   ClipRRect(
                     borderRadius: BorderRadius.circular(18),
                     child: CachedNetworkImage(
-                      imageUrl: widget.track.thumbnailUrl,
+                      imageUrl: thumbUrl,
                       width: 156,
                       height: 156,
                       fit: BoxFit.cover,

@@ -11,6 +11,8 @@ class YouTubeResultCard extends StatelessWidget {
     required this.onPlay,
     required this.onSecondaryAction,
     this.onSaveOffline,
+    this.onCancelDownload,
+    this.onDeleteOffline,
     this.isSavedOffline = false,
     this.isDownloading = false,
     this.downloadProgress = 0.0,
@@ -22,6 +24,8 @@ class YouTubeResultCard extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onSecondaryAction;
   final VoidCallback? onSaveOffline;
+  final VoidCallback? onCancelDownload;
+  final VoidCallback? onDeleteOffline;
   final bool isSavedOffline;
   final bool isDownloading;
   final double downloadProgress;
@@ -44,11 +48,22 @@ class YouTubeResultCard extends StatelessWidget {
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
   }
 
+  String _effectiveThumbnailUrl() {
+    final raw = item.thumbnailUrl.trim();
+    if (raw.startsWith('//')) return 'https:$raw';
+    if (raw.isNotEmpty) return raw;
+    if (!item.isPlaylist && !item.isDirectUrl && item.id.isNotEmpty) {
+      return 'https://i.ytimg.com/vi/${item.id}/hqdefault.jpg';
+    }
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final headerHeight = skipThumbnails ? 84.0 : 168.0;
+    final thumbUrl = _effectiveThumbnailUrl();
+    const headerHeight = 168.0;
 
     return Container(
       decoration: BoxDecoration(
@@ -72,9 +87,9 @@ class YouTubeResultCard extends StatelessWidget {
                     fit: StackFit.expand,
                     children: [
                       Container(color: colorScheme.surfaceContainerHigh),
-                      if (!skipThumbnails && item.thumbnailUrl.isNotEmpty)
+                      if (thumbUrl.isNotEmpty)
                         CachedNetworkImage(
-                          imageUrl: item.thumbnailUrl,
+                          imageUrl: thumbUrl,
                           fit: BoxFit.cover,
                           errorWidget: (_, _, _) => _PlaceholderArt(
                             isPlaylist: item.isPlaylist,
@@ -262,102 +277,119 @@ class YouTubeResultCard extends StatelessWidget {
                       Row(
                         children: [
                           Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: onSecondaryAction,
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(0, 48),
-                                side: BorderSide(color: colorScheme.outline),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                            child: Tooltip(
+                              message: item.isPlaylist
+                                  ? 'Save List'
+                                  : 'Add to Playlist',
+                              child: OutlinedButton(
+                                onPressed: onSecondaryAction,
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                  side: BorderSide(color: colorScheme.outline),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
                                 ),
-                              ),
-                              icon: Icon(
-                                item.isPlaylist
-                                    ? Icons.bookmark_add_rounded
-                                    : Icons.playlist_add_rounded,
-                                size: 18,
-                              ),
-                              label: Text(
-                                item.isPlaylist ? 'Save List' : 'Add Track',
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
+                                child: Icon(
+                                  item.isPlaylist
+                                      ? Icons.bookmark_add_rounded
+                                      : Icons.playlist_add_rounded,
+                                  size: 22,
+                                ),
                               ),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: FilledButton.icon(
-                              onPressed: onPlay,
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size(0, 48),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
+                            child: Tooltip(
+                              message: isSavedOffline
+                                  ? 'Play Offline'
+                                  : isAudioOnly
+                                      ? 'Play Audio'
+                                      : 'Play',
+                              child: FilledButton(
+                                onPressed: onPlay,
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
                                 ),
-                              ),
-                              icon: Icon(
-                                isSavedOffline
-                                    ? Icons.offline_pin_rounded
-                                    : isAudioOnly
-                                        ? Icons.headphones_rounded
-                                        : Icons.play_arrow_rounded,
-                                size: 18,
-                              ),
-                              label: Text(
-                                isSavedOffline
-                                    ? 'Play Offline'
-                                    : isAudioOnly
-                                        ? 'Play Audio'
-                                        : 'Play',
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
+                                child: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 24,
+                                ),
                               ),
                             ),
                           ),
-                          if (!item.isPlaylist && onSaveOffline != null) ...[
+                          if (!item.isPlaylist &&
+                              (onSaveOffline != null ||
+                                  (isSavedOffline &&
+                                      onDeleteOffline != null))) ...[
                             const SizedBox(width: 8),
-                            IconButton.outlined(
-                              onPressed: isDownloading ? null : onSaveOffline,
-                              tooltip: isDownloading
-                                  ? 'Downloading Offline…'
-                                  : isSavedOffline
-                                      ? 'Saved Offline'
-                                      : 'Save Offline',
-                              constraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              style: IconButton.styleFrom(
-                                side: BorderSide(
-                                  color: (isSavedOffline || isDownloading)
-                                      ? colorScheme.secondary
-                                      : colorScheme.outline,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                              icon: isDownloading
-                                  ? SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        value: downloadProgress > 0
-                                            ? downloadProgress
-                                            : null,
-                                        strokeWidth: 2.2,
-                                        color: colorScheme.secondary,
-                                      ),
-                                    )
-                                  : Icon(
-                                      isSavedOffline
-                                          ? Icons.offline_pin_rounded
-                                          : Icons.download_for_offline_outlined,
-                                      color: isSavedOffline
+                            Expanded(
+                              child: Tooltip(
+                                message: isDownloading
+                                    ? 'Cancel Download'
+                                    : isSavedOffline
+                                        ? 'Delete Offline Song'
+                                        : 'Save Offline',
+                                child: OutlinedButton(
+                                  onPressed: isDownloading
+                                      ? onCancelDownload
+                                      : isSavedOffline
+                                          ? onDeleteOffline
+                                          : onSaveOffline,
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(0, 48),
+                                    foregroundColor: isSavedOffline
+                                        ? colorScheme.error
+                                        : colorScheme.secondary,
+                                    side: BorderSide(
+                                      color: isDownloading
                                           ? colorScheme.secondary
-                                          : null,
+                                          : isSavedOffline
+                                              ? colorScheme.error
+                                              : colorScheme.outline,
                                     ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  child: isDownloading
+                                      ? SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              CircularProgressIndicator(
+                                                value: downloadProgress > 0
+                                                    ? downloadProgress
+                                                    : null,
+                                                strokeWidth: 2.2,
+                                                color: colorScheme.secondary,
+                                              ),
+                                              Icon(
+                                                Icons.stop_rounded,
+                                                size: 13,
+                                                color: colorScheme.error,
+                                              ),
+                                            ],
+                                          ),
+                                        )
+                                      : Icon(
+                                          isSavedOffline
+                                              ? Icons.delete_outline_rounded
+                                              : Icons
+                                                  .download_for_offline_outlined,
+                                          size: 22,
+                                          color: isSavedOffline
+                                              ? colorScheme.error
+                                              : colorScheme.secondary,
+                                        ),
+                                ),
+                              ),
                             ),
                           ],
                         ],
