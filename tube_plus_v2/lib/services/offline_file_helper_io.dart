@@ -282,6 +282,59 @@ Future<ProgressiveDownloadHandle?> startProgressiveStreamToFile({
   );
 }
 
+class ImportedAudioFile {
+  const ImportedAudioFile({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+  });
+
+  final String path;
+  final String name;
+  final int sizeBytes;
+}
+
+const Set<String> _kSupportedAudioExtensions = {
+  '.mp3',
+  '.m4a',
+  '.wav',
+  '.ogg',
+  '.aac',
+  '.flac',
+  '.opus',
+};
+
+Future<List<ImportedAudioFile>> listAudioFilesInDirectory(
+  String directoryPath,
+) async {
+  final dir = Directory(directoryPath);
+  if (!await dir.exists()) return const [];
+
+  final results = <ImportedAudioFile>[];
+  await for (final entity in dir.list(recursive: true, followLinks: false)) {
+    if (entity is! File) continue;
+    final name = entity.uri.pathSegments.isNotEmpty
+        ? entity.uri.pathSegments.last
+        : entity.path.split(Platform.pathSeparator).last;
+    if (name.startsWith('.')) continue;
+    final dotIdx = name.lastIndexOf('.');
+    if (dotIdx == -1) continue;
+    final ext = name.substring(dotIdx).toLowerCase();
+    if (!_kSupportedAudioExtensions.contains(ext)) continue;
+
+    final stat = await entity.stat();
+    results.add(
+      ImportedAudioFile(
+        path: entity.path,
+        name: name,
+        sizeBytes: stat.size,
+      ),
+    );
+  }
+  results.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  return results;
+}
+
 Future<void> deleteOfflineFileIfExists(String? path) async {
   if (path == null || path.isEmpty || path.startsWith('http')) return;
   try {

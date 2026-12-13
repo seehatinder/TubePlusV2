@@ -35,4 +35,21 @@ Future<ProgressiveDownloadHandle?> startProgressiveStreamToFile({
   return null;
 }
 
+class ImportedAudioFile {
+  const ImportedAudioFile({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+  });
+
+  final String path;
+  final String name;
+  final int sizeBytes;
+}
+
+Future<List<ImportedAudioFile>> listAudioFilesInDirectory(
+  String directoryPath,
+) async =>
+    const [];
+
 Future<void> deleteOfflineFileIfExists(String? path) async {}

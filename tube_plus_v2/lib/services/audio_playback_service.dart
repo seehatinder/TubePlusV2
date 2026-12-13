@@ -145,7 +145,10 @@ class JustAudioPlaybackService implements AudioPlaybackService {
     if (item.isOffline &&
         item.streamUrl != null &&
         !item.streamUrl!.startsWith('http')) {
-      final uri = Uri.file(item.streamUrl!);
+      final rawUrl = item.streamUrl!;
+      final uri = rawUrl.startsWith('content://')
+          ? Uri.parse(rawUrl)
+          : Uri.file(rawUrl);
       await _player.setAudioSource(AudioSource.uri(uri));
       await _player.play();
       return null;
