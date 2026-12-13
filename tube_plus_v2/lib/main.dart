@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/router/app_router.dart';
 import 'package:tube_plus_v2/services/background_audio_handler.dart';
+import 'package:tube_plus_v2/services/local_storage_service.dart';
 import 'package:tube_plus_v2/theme/tubepulse_theme.dart';
 import 'package:tube_plus_v2/utils/app_logger.dart';
 
@@ -53,9 +54,12 @@ Future<void> main() async {
     }
   }
 
+  final lastPlayerState = await LocalStorageService().loadLastPlayerState();
+
   runApp(
     ProviderScope(
       overrides: [
+        initialLastPlayerStateProvider.overrideWithValue(lastPlayerState),
         if (sharedPlayer != null)
           sharedAudioPlayerProvider.overrideWithValue(sharedPlayer),
         if (audioHandler != null)

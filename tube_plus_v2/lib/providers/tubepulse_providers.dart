@@ -289,6 +289,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
   final Random _random = Random();
   int _playGeneration = 0;
   ProgressiveTrackDownload? _activeProgressiveDownload;
+  bool _hasLoadedAudioSource = false;
+  bool _clearedInSession = false;
+  DateTime _lastPersistedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   PlayerState build() {
@@ -307,18 +310,29 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _completedSub?.cancel();
 
     _playingSub = service.playingStream.listen((playing) {
+      if (!_hasLoadedAudioSource) return;
       state = state.copyWith(isPlaying: playing);
     });
     _bufferingSub = service.bufferingStream.listen((buffering) {
+      if (!_hasLoadedAudioSource) return;
       state = state.copyWith(isBuffering: buffering);
     });
     _positionSub = service.positionStream.listen((pos) {
+      if (!_hasLoadedAudioSource) return;
       state = state.copyWith(position: pos);
+      final now = DateTime.now();
+      if (state.queue.isNotEmpty &&
+          now.difference(_lastPersistedAt).inSeconds >= 3) {
+        _lastPersistedAt = now;
+        _persistPlayerState();
+      }
     });
     _durationSub = service.durationStream.listen((dur) {
+      if (!_hasLoadedAudioSource) return;
       state = state.copyWith(duration: dur);
     });
     _progressSub = service.progressStream.listen((progress) {
+      if (!_hasLoadedAudioSource) return;
       state = state.copyWith(progress: progress);
     });
     _rxSub = service.rxBytesDeltaStream.listen((bytes) {
@@ -346,8 +360,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
       _activeProgressiveDownload?.cancel();
     });
 
+    final initialRestored =
+        _clearedInSession ? null : ref.read(initialLastPlayerStateProvider);
     _hydratePrefs();
-    return const PlayerState();
+    return restorePlayerStateFromMap(initialRestored) ?? const PlayerState();
   }
 
   Future<void> _hydratePrefs() async {
@@ -355,10 +371,40 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final preset = await storage.loadDataSaverPreset();
     final skipThumbs = await storage.loadSkipThumbnails();
     final streamProxy = await storage.loadStreamProxyUrl();
+    final last = await storage.loadLastPlayerState();
+
+    final offlineSongs = ref.read(offlineProvider).songs;
+    final restored = (!_clearedInSession && state.queue.isEmpty && last != null)
+        ? restorePlayerStateFromMap(last, offlineSongs: offlineSongs)
+        : null;
+
     state = state.copyWith(
       dataSaverPreset: preset,
       skipThumbnails: skipThumbs,
       streamProxyUrl: streamProxy,
+      queue: restored?.queue,
+      currentIndex: restored?.currentIndex,
+      position: restored?.position,
+      duration: restored?.duration,
+      progress: restored?.progress,
+      activePlaylistTitle: restored?.activePlaylistTitle,
+      shuffleEnabled: restored?.shuffleEnabled,
+      repeatMode: restored?.repeatMode,
+      isPlaying: restored != null ? false : state.isPlaying,
+    );
+  }
+
+  void _persistPlayerState() {
+    unawaited(
+      ref.read(localStorageServiceProvider).saveLastPlayerState(
+            queue: state.queue,
+            currentIndex: state.currentIndex,
+            position: state.position,
+            duration: state.duration,
+            activePlaylistTitle: state.activePlaylistTitle,
+            shuffleEnabled: state.shuffleEnabled,
+            repeatMode: state.repeatMode,
+          ),
     );
   }
 
@@ -476,6 +522,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       queue: updatedQueue,
       currentIndex: adjustedCurrent,
     );
+    _persistPlayerState();
   }
 
   Future<void> jumpToIndex(int index) async {
@@ -524,6 +571,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
 
     ref.read(usageProvider.notifier).recordTrackPlayed(isAudioOnly: true);
+    _persistPlayerState();
 
     try {
       Uri? parallelPlayUri;
@@ -572,6 +620,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
               streamProxyBaseUrl: state.streamProxyUrl,
               overrideStreamUri: parallelPlayUri,
             );
+        _hasLoadedAudioSource = true;
       } catch (e, s) {
         final activeProg = _activeProgressiveDownload;
         if (parallelPlayUri != null &&
@@ -593,6 +642,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
                 preset: state.dataSaverPreset,
                 streamProxyBaseUrl: state.streamProxyUrl,
               );
+          _hasLoadedAudioSource = true;
         } else {
           rethrow;
         }
@@ -621,6 +671,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
       if (state.isPlaying) {
         state = state.copyWith(isPlaying: false);
         await service.pause();
+        _persistPlayerState();
+      } else if (!_hasLoadedAudioSource && state.currentTrack != null) {
+        final savedPosition = state.position;
+        await _startTrack(state.currentTrack!);
+        if (savedPosition > Duration.zero && _hasLoadedAudioSource) {
+          await service.seek(savedPosition);
+        }
       } else {
         state = state.copyWith(isPlaying: true);
         await service.resume();
@@ -665,10 +722,12 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final clamped = ratio.clamp(0.0, 1.0);
     state = state.copyWith(progress: clamped);
     await ref.read(audioPlaybackServiceProvider).seekRatio(clamped);
+    _persistPlayerState();
   }
 
   void toggleShuffle() {
     state = state.copyWith(shuffleEnabled: !state.shuffleEnabled);
+    _persistPlayerState();
   }
 
   void cycleRepeatMode() {
@@ -678,6 +737,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       QueueRepeatMode.one => QueueRepeatMode.off,
     };
     state = state.copyWith(repeatMode: next);
+    _persistPlayerState();
   }
 
   void reorderQueue(int oldIndex, int newIndex) {
@@ -705,6 +765,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       queue: updated,
       currentIndex: updatedCurrent,
     );
+    _persistPlayerState();
   }
 
   Future<void> removeFromQueue(int index) async {
@@ -733,16 +794,15 @@ class PlayerNotifier extends Notifier<PlayerState> {
       queue: updated,
       currentIndex: updatedCurrent,
     );
+    _persistPlayerState();
   }
 
   Future<void> clearQueue() async {
     ++_playGeneration;
+    _hasLoadedAudioSource = false;
+    _clearedInSession = true;
     final prevDownload = _activeProgressiveDownload;
     _activeProgressiveDownload = null;
-    if (prevDownload != null) {
-      unawaited(prevDownload.closeServer());
-    }
-    await ref.read(audioPlaybackServiceProvider).stop();
     state = state.copyWith(
       queue: const [],
       currentIndex: 0,
@@ -754,6 +814,22 @@ class PlayerNotifier extends Notifier<PlayerState> {
       clearPlaylistTitle: true,
       clearError: true,
     );
+    final handler = ref.read(audioHandlerProvider);
+    handler?.updateQueueItems(const []);
+    handler?.mediaItem.add(null);
+    await ref.read(localStorageServiceProvider).saveLastPlayerState(
+          queue: const [],
+          currentIndex: 0,
+          position: Duration.zero,
+          duration: Duration.zero,
+          activePlaylistTitle: null,
+          shuffleEnabled: state.shuffleEnabled,
+          repeatMode: state.repeatMode,
+        );
+    if (prevDownload != null) {
+      unawaited(prevDownload.closeServer());
+    }
+    await ref.read(audioPlaybackServiceProvider).stop();
   }
 
   void requestNotificationPermission() {
@@ -1554,6 +1630,61 @@ final trafficMeterServiceProvider = Provider<TrafficMeterService>(
 );
 
 final sharedAudioPlayerProvider = Provider<AudioPlayer?>((ref) => null);
+
+final initialLastPlayerStateProvider = Provider<Map<String, dynamic>?>(
+  (ref) => null,
+);
+
+PlayerState? restorePlayerStateFromMap(
+  Map<String, dynamic>? last, {
+  List<YouTubeItem> offlineSongs = const [],
+}) {
+  if (last == null) return null;
+  try {
+    final rawQueue = (last['queue'] as List<dynamic>?) ?? const [];
+    final parsedQueue = rawQueue
+        .map(
+          (e) => YouTubeItem.fromJson(Map<String, dynamic>.from(e as Map)),
+        )
+        .toList();
+    if (parsedQueue.isEmpty) return null;
+
+    final restoredQueue = [
+      for (final item in parsedQueue)
+        offlineSongs.where((s) => s.id == item.id).firstOrNull ?? item,
+    ];
+    final rawIdx = (last['currentIndex'] as num?)?.toInt() ?? 0;
+    final restoredIndex = rawIdx.clamp(0, restoredQueue.length - 1);
+    final restoredPos = Duration(
+      milliseconds: (last['positionMs'] as num?)?.toInt() ?? 0,
+    );
+    final restoredDur = Duration(
+      milliseconds: (last['durationMs'] as num?)?.toInt() ?? 0,
+    );
+    final restoredProgress = restoredDur.inMilliseconds > 0
+        ? (restoredPos.inMilliseconds / restoredDur.inMilliseconds)
+            .clamp(0.0, 1.0)
+        : 0.0;
+    final repeatName = last['repeatMode'] as String?;
+    final restoredRepeat = QueueRepeatMode.values.firstWhere(
+      (e) => e.name == repeatName,
+      orElse: () => QueueRepeatMode.off,
+    );
+    return PlayerState(
+      queue: restoredQueue,
+      currentIndex: restoredIndex,
+      position: restoredPos,
+      duration: restoredDur,
+      progress: restoredProgress,
+      activePlaylistTitle: last['activePlaylistTitle'] as String?,
+      shuffleEnabled: (last['shuffleEnabled'] as bool?) ?? false,
+      repeatMode: restoredRepeat,
+      isPlaying: false,
+    );
+  } catch (_) {
+    return null;
+  }
+}
 
 final audioHandlerProvider = Provider<TubePulseAudioHandler?>((ref) => null);
 

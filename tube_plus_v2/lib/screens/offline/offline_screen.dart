@@ -105,20 +105,49 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                FilledButton.icon(
-                  onPressed: _importAudioFiles,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(48, 48),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _importAudioFiles,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.audio_file_rounded, size: 18),
+                      label: const Text(
+                        'Import Audio Files',
+                        maxLines: 1,
+                        softWrap: false,
+                      ),
                     ),
-                  ),
-                  icon: const Icon(Icons.audio_file_rounded, size: 18),
-                  label: const Text(
-                    'Import Audio Files',
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
+                    if (offline.songs.isNotEmpty)
+                      FilledButton.tonalIcon(
+                        onPressed: () {
+                          ref.read(playerProvider.notifier).playQueue(
+                                offline.songs,
+                                startIndex: 0,
+                                playlistTitle: 'Offline Library',
+                              );
+                          context.go('/player');
+                        },
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: const Text(
+                          'Play All',
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -192,13 +221,7 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                     return _OfflineSongCard(
                       song: song,
                       onPlay: () {
-                        final fullIndex =
-                            offline.songs.indexWhere((s) => s.id == song.id);
-                        ref.read(playerProvider.notifier).playQueue(
-                              offline.songs,
-                              startIndex: fullIndex >= 0 ? fullIndex : 0,
-                              playlistTitle: 'Offline Library',
-                            );
+                        ref.read(playerProvider.notifier).playItem(song);
                         context.go('/player');
                       },
                       onAddToPlaylist: () =>

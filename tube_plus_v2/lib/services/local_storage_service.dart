@@ -16,6 +16,7 @@ class LocalStorageService {
   static const _kUsageSessions = 'tp_usage_sessions';
   static const _kRecentQueries = 'tp_recent_queries';
   static const _kStreamProxyUrl = 'tp_stream_proxy_url';
+  static const _kLastPlayerState = 'tp_last_player_state';
 
   Future<ThemeMode> loadThemeMode() async {
     final prefs = await SharedPreferences.getInstance();
@@ -148,5 +149,42 @@ class LocalStorageService {
   Future<void> saveStreamProxyUrl(String url) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kStreamProxyUrl, url);
+  }
+
+  Future<void> saveLastPlayerState({
+    required List<YouTubeItem> queue,
+    required int currentIndex,
+    required Duration position,
+    required Duration duration,
+    required String? activePlaylistTitle,
+    required bool shuffleEnabled,
+    required QueueRepeatMode repeatMode,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (queue.isEmpty) {
+      await prefs.remove(_kLastPlayerState);
+      return;
+    }
+    final payload = {
+      'queue': queue.map((e) => e.toJson()).toList(),
+      'currentIndex': currentIndex,
+      'positionMs': position.inMilliseconds,
+      'durationMs': duration.inMilliseconds,
+      'activePlaylistTitle': activePlaylistTitle,
+      'shuffleEnabled': shuffleEnabled,
+      'repeatMode': repeatMode.name,
+    };
+    await prefs.setString(_kLastPlayerState, jsonEncode(payload));
+  }
+
+  Future<Map<String, dynamic>?> loadLastPlayerState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kLastPlayerState);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return null;
+    }
   }
 }
