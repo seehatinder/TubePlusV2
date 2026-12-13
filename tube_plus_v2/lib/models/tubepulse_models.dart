@@ -61,6 +61,24 @@ enum StreamServerPreset {
 
   final String label;
   final String baseUrl;
+
+  /// Resolves the matching [StreamServerPreset] for [url], treating any custom
+  /// `http://` LAN address as [StreamServerPreset.localLan].
+  static StreamServerPreset fromUrl(String url) {
+    final trimmed = url.trim();
+    for (final preset in values) {
+      if (preset.baseUrl == trimmed) return preset;
+    }
+    final uri = Uri.tryParse(trimmed);
+    final host = uri?.host.toLowerCase() ?? '';
+    if (host == 'localhost' || host == '127.0.0.1') {
+      return StreamServerPreset.localhost;
+    }
+    if (trimmed.startsWith('http://') && host.isNotEmpty) {
+      return StreamServerPreset.localLan;
+    }
+    return StreamServerPreset.render;
+  }
 }
 
 enum DiscoverContentFilter {

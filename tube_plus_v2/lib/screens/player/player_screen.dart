@@ -31,10 +31,7 @@ class PlayerScreen extends ConsumerWidget {
     }
 
     final sessionBytesLabel = formatBytes(usage.liveTotalBytes);
-    final activeServer = StreamServerPreset.values.firstWhere(
-      (s) => s.baseUrl == player.streamProxyUrl.trim(),
-      orElse: () => StreamServerPreset.render,
-    );
+    final activeServer = StreamServerPreset.fromUrl(player.streamProxyUrl);
 
     final isTrackDownloading =
         offline.activeDownload?.trackId == track.id;

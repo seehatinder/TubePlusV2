@@ -7,6 +7,7 @@ import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/backend_playlist_download_provider.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/widgets/backend_playlist_download_card.dart';
+import 'package:tube_plus_v2/widgets/local_lan_server_dialog.dart';
 import 'package:tube_plus_v2/widgets/mini_player_bar.dart';
 
 class _NavItem {
@@ -347,10 +348,7 @@ class _TopServerBar extends ConsumerWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
-    final selectedServer = StreamServerPreset.values.firstWhere(
-      (s) => s.baseUrl == player.streamProxyUrl.trim(),
-      orElse: () => StreamServerPreset.render,
-    );
+    final selectedServer = StreamServerPreset.fromUrl(player.streamProxyUrl);
 
     final track = player.currentTrack;
     final isOfflineOrDirect =
@@ -429,9 +427,7 @@ class _TopServerBar extends ConsumerWidget {
               ],
               onChanged: (server) {
                 if (server == null) return;
-                ref
-                    .read(playerProvider.notifier)
-                    .setStreamProxyUrl(server.baseUrl);
+                unawaited(selectStreamServerWithPrompt(context, ref, server));
               },
             ),
           ),

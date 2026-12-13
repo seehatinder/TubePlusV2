@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,7 @@ import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/auth/sign_in_screen.dart';
 import 'package:tube_plus_v2/widgets/category_picker.dart';
+import 'package:tube_plus_v2/widgets/local_lan_server_dialog.dart';
 
 class UsageScreen extends ConsumerStatefulWidget {
   const UsageScreen({super.key});
@@ -21,10 +24,7 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
     final player = ref.watch(playerProvider);
     final usage = ref.watch(usageProvider);
 
-    final selectedServer = StreamServerPreset.values.firstWhere(
-      (s) => s.baseUrl == player.streamProxyUrl.trim(),
-      orElse: () => StreamServerPreset.render,
-    );
+    final selectedServer = StreamServerPreset.fromUrl(player.streamProxyUrl);
 
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -346,6 +346,7 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
               Text('AUDIO STREAM SERVER', style: textTheme.labelSmall),
               const SizedBox(height: 8),
               DropdownButtonFormField<StreamServerPreset>(
+                key: ValueKey(selectedServer),
                 initialValue: selectedServer,
                 decoration: InputDecoration(
                   filled: true,
@@ -364,9 +365,7 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
                 ],
                 onChanged: (server) {
                   if (server == null) return;
-                  ref
-                      .read(playerProvider.notifier)
-                      .setStreamProxyUrl(server.baseUrl);
+                  unawaited(selectStreamServerWithPrompt(context, ref, server));
                 },
               ),
             ],
