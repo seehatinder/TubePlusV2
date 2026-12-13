@@ -44,12 +44,22 @@ class _AddToPlaylistDialogState extends ConsumerState<AddToPlaylistDialog> {
 
   String _selectedCategory = _playlistCategories.first;
   bool _isCustomCategory = false;
+  String? _selectedPlaylistId;
 
   @override
   void dispose() {
     _nameController.dispose();
     _customCategoryController.dispose();
     super.dispose();
+  }
+
+  void _addToSelected() {
+    final id = _selectedPlaylistId;
+    if (id == null) return;
+    ref
+        .read(playlistsProvider.notifier)
+        .addTrackToPlaylist(id, widget.track);
+    Navigator.of(context).pop();
   }
 
   void _createAndAdd() {
@@ -70,9 +80,14 @@ class _AddToPlaylistDialogState extends ConsumerState<AddToPlaylistDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final playlists = ref.watch(playlistsProvider).take(6).toList();
+    final playlists = ref.watch(playlistsProvider);
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+
+    final validIds = playlists.map((p) => p.id).toSet();
+    final selectedId = validIds.contains(_selectedPlaylistId)
+        ? _selectedPlaylistId
+        : (playlists.isNotEmpty ? playlists.first.id : null);
 
     return AlertDialog(
       title: const Text('Add to Playlist'),
@@ -93,69 +108,62 @@ class _AddToPlaylistDialogState extends ConsumerState<AddToPlaylistDialog> {
               ),
               const SizedBox(height: 12),
               if (playlists.isNotEmpty) ...[
-                for (final playlist in playlists)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      ref
-                          .read(playlistsProvider.notifier)
-                          .addTrackToPlaylist(playlist.id, widget.track);
-                      Navigator.of(context).pop();
-                    },
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    playlist.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: textTheme.bodyMedium?.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${playlist.tracks.length} tracks',
-                                    style: textTheme.labelSmall,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colorScheme.surfaceContainerHigh,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: colorScheme.outlineVariant,
-                                ),
-                              ),
-                              child: Text(
-                                playlist.category,
-                                style: textTheme.labelSmall,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                Text(
+                  'Select Existing Playlist',
+                  style: textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedId,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: colorScheme.surfaceContainerHigh,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: colorScheme.outline),
                     ),
                   ),
-                const SizedBox(height: 8),
+                  items: [
+                    for (final playlist in playlists)
+                      DropdownMenuItem<String>(
+                        value: playlist.id,
+                        child: Text(
+                          '${playlist.name} (${playlist.category} · ${playlist.tracks.length})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    setState(() => _selectedPlaylistId = value);
+                  },
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: selectedId == null
+                        ? null
+                        : () {
+                            _selectedPlaylistId = selectedId;
+                            _addToSelected();
+                          },
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(Icons.playlist_add_check_rounded),
+                    label: const Text('Add to Selected Playlist'),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Divider(color: colorScheme.outlineVariant),
                 const SizedBox(height: 8),
               ],
