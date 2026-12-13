@@ -118,6 +118,7 @@ class BackendPlaylistDownloadState {
   const BackendPlaylistDownloadState({
     this.isVisible = false,
     this.isFetchingMetadata = false,
+    this.awaitingConfirmation = false,
     this.isCancelled = false,
     this.playlistId = '',
     this.playlistTitle = '',
@@ -129,6 +130,7 @@ class BackendPlaylistDownloadState {
 
   final bool isVisible;
   final bool isFetchingMetadata;
+  final bool awaitingConfirmation;
   final bool isCancelled;
   final String playlistId;
   final String playlistTitle;
@@ -149,16 +151,18 @@ class BackendPlaylistDownloadState {
       .length;
 
   bool get isRunning =>
-      isFetchingMetadata ||
-      tracks.any(
-        (t) =>
-            t.status == BackendTrackDownloadStatus.pending ||
-            t.status == BackendTrackDownloadStatus.downloading,
-      );
+      !awaitingConfirmation &&
+      (isFetchingMetadata ||
+          tracks.any(
+            (t) =>
+                t.status == BackendTrackDownloadStatus.pending ||
+                t.status == BackendTrackDownloadStatus.downloading,
+          ));
 
   BackendPlaylistDownloadState copyWith({
     bool? isVisible,
     bool? isFetchingMetadata,
+    bool? awaitingConfirmation,
     bool? isCancelled,
     String? playlistId,
     String? playlistTitle,
@@ -171,6 +175,7 @@ class BackendPlaylistDownloadState {
     return BackendPlaylistDownloadState(
       isVisible: isVisible ?? this.isVisible,
       isFetchingMetadata: isFetchingMetadata ?? this.isFetchingMetadata,
+      awaitingConfirmation: awaitingConfirmation ?? this.awaitingConfirmation,
       isCancelled: isCancelled ?? this.isCancelled,
       playlistId: playlistId ?? this.playlistId,
       playlistTitle: playlistTitle ?? this.playlistTitle,

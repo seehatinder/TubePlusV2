@@ -1130,9 +1130,21 @@ class PlaylistsNotifier extends Notifier<List<UserPlaylist>> {
     _persist();
   }
 
-  void deletePlaylist(String playlistId) {
+  void deletePlaylist(String playlistId, {bool deleteOfflineSongs = false}) {
+    final target = state.where((pl) => pl.id == playlistId).firstOrNull;
     state = state.where((pl) => pl.id != playlistId).toList();
     _persist();
+    if (deleteOfflineSongs && target != null && target.tracks.isNotEmpty) {
+      final removedCount = ref
+          .read(offlineProvider.notifier)
+          .deleteSongs(target.tracks.map((t) => t.id), showNotice: false);
+      ref.read(snackBarNoticeProvider.notifier).show(
+            removedCount > 0
+                ? 'Deleted "${target.name}" and $removedCount offline song${removedCount == 1 ? '' : 's'}.'
+                : 'Playlist "${target.name}" deleted.',
+          );
+      return;
+    }
     ref.read(snackBarNoticeProvider.notifier).show('Playlist deleted.');
   }
 
@@ -1392,22 +1404,43 @@ class OfflineNotifier extends Notifier<OfflineState> {
   }
 
   void deleteSong(String songId) {
-    final target = state.songs.where((s) => s.id == songId).firstOrNull;
-    if (target != null) {
-      ref.read(offlineDownloadServiceProvider).deleteLocalFile(target.streamUrl);
+    deleteSongs([songId]);
+  }
+
+  /// Batch-deletes all offline songs matching [songIds] in a single state
+  /// update and persistence write, returning how many offline songs were removed.
+  int deleteSongs(Iterable<String> songIds, {bool showNotice = true}) {
+    final idSet = songIds.toSet();
+    if (idSet.isEmpty) return 0;
+    final downloadService = ref.read(offlineDownloadServiceProvider);
+    var removedCount = 0;
+    for (final song in state.songs) {
+      if (idSet.contains(song.id)) {
+        downloadService.deleteLocalFile(song.streamUrl);
+        removedCount++;
+      }
     }
+    if (removedCount == 0) return 0;
+
     state = state.copyWith(
-      songs: state.songs.where((s) => s.id != songId).toList(),
+      songs: state.songs.where((s) => !idSet.contains(s.id)).toList(),
       playlists: [
         for (final pl in state.playlists)
           pl.copyWith(
-            tracks: pl.tracks.where((t) => t.id != songId).toList(),
+            tracks: pl.tracks.where((t) => !idSet.contains(t.id)).toList(),
           ),
       ],
     );
     _persistSongs();
     _persistPlaylists();
-    ref.read(snackBarNoticeProvider.notifier).show('Removed offline track.');
+    if (showNotice) {
+      ref.read(snackBarNoticeProvider.notifier).show(
+            removedCount == 1
+                ? 'Removed offline track.'
+                : 'Removed $removedCount offline tracks.',
+          );
+    }
+    return removedCount;
   }
 
   void setActiveDownload(AutoSaveProgress? progress) {

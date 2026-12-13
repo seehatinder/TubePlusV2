@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
+import 'package:tube_plus_v2/providers/backend_playlist_download_provider.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
+import 'package:tube_plus_v2/widgets/backend_playlist_download_card.dart';
 import 'package:tube_plus_v2/widgets/mini_player_bar.dart';
 
 class _NavItem {
@@ -63,6 +67,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   final List<int> _tabHistory = [];
   late int _lastBranchIndex;
+  bool _showingPlaylistCountDialog = false;
   bool _isGoingBack = false;
 
   @override
@@ -124,8 +129,56 @@ class _MainShellState extends ConsumerState<MainShell> {
     }
   }
 
+  Future<void> _promptPlaylistDownloadSelection() async {
+    if (_showingPlaylistCountDialog || !mounted) return;
+    final dl = ref.read(backendPlaylistDownloadProvider);
+    if (!dl.awaitingConfirmation || dl.tracks.isEmpty) return;
+
+    _showingPlaylistCountDialog = true;
+    try {
+      final selectedIds = await showPlaylistDownloadCountDialog(
+        context,
+        playlistTitle: dl.playlistTitle.isNotEmpty
+            ? dl.playlistTitle
+            : 'YouTube Playlist',
+        tracks: [
+          for (final ts in dl.tracks)
+            YouTubeItem(
+              id: ts.track.videoId,
+              title: ts.track.title,
+              channel: ts.track.artist,
+              thumbnailUrl:
+                  'https://i.ytimg.com/vi/${ts.track.videoId}/hqdefault.jpg',
+              publishedAt: DateTime.now(),
+              durationLabel: ts.track.formattedDuration,
+            ),
+        ],
+      );
+      if (!mounted) return;
+      final notifier = ref.read(backendPlaylistDownloadProvider.notifier);
+      if (selectedIds == null || selectedIds.isEmpty) {
+        notifier.dismiss();
+      } else {
+        notifier.confirmSelectedTracks(selectedIds);
+      }
+    } finally {
+      _showingPlaylistCountDialog = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(
+      backendPlaylistDownloadProvider.select((s) => s.awaitingConfirmation),
+      (previous, next) {
+        if (next && previous != true && !_showingPlaylistCountDialog) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_promptPlaylistDownloadSelection());
+          });
+        }
+      },
+    );
+
     ref.listen<SnackBarNotice?>(snackBarNoticeProvider, (previous, next) {
       if (next == null || next.id == previous?.id) return;
       final messenger = ScaffoldMessenger.maybeOf(context);

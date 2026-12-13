@@ -13,11 +13,11 @@ final backendPlaylistServiceProvider = Provider<BackendPlaylistService>((ref) {
   return service;
 });
 
-/// Downloads a YouTube playlist resolved via `GET /playlist` using bounded
-/// concurrency (2 tracks at a time), streaming `.m4a` files directly to disk.
+/// Downloads a YouTube playlist resolved via `GET /playlist` sequentially
+/// (1 track at a time), streaming `.m4a` files directly to disk.
 class BackendPlaylistDownloadNotifier
     extends Notifier<BackendPlaylistDownloadState> {
-  static const int maxConcurrency = 2;
+  static const int maxConcurrency = 1;
 
   int _runGeneration = 0;
   int _activeWorkers = 0;
@@ -58,6 +58,7 @@ class BackendPlaylistDownloadNotifier
       baseUrl: baseUrl,
       playlistTitle: 'Loading playlist…',
     );
+    ref.read(snackBarNoticeProvider.notifier).show('Loading playlist tracks…');
 
     try {
       final response = await ref
@@ -88,8 +89,10 @@ class BackendPlaylistDownloadNotifier
                 ),
       ];
 
+      final needsConfirmation = trackStates.length > 25;
       state = state.copyWith(
         isFetchingMetadata: false,
+        awaitingConfirmation: needsConfirmation,
         playlistId: response.playlistId,
         playlistTitle: response.title,
         trackCount: response.trackCount,
@@ -97,12 +100,14 @@ class BackendPlaylistDownloadNotifier
         clearFetchError: true,
       );
 
-      _syncPlaylistRecord(
-        playlistId: response.playlistId,
-        title: response.title,
-        trackStates: trackStates,
-      );
-      _pumpWorkers(gen);
+      if (!needsConfirmation) {
+        _syncPlaylistRecord(
+          playlistId: response.playlistId,
+          title: response.title,
+          trackStates: trackStates,
+        );
+        _pumpWorkers(gen);
+      }
     } catch (e, s) {
       if (_isDisposed || gen != _runGeneration) return;
       AppLogger.error(
@@ -275,6 +280,37 @@ class BackendPlaylistDownloadNotifier
     state = state.copyWith(tracks: list);
   }
 
+  void confirmTrackCount(int count) {
+    if (!state.awaitingConfirmation || state.tracks.isEmpty) return;
+    final clamped = count.clamp(1, state.tracks.length);
+    final selectedIds = {
+      for (final t in state.tracks.take(clamped)) t.track.videoId,
+    };
+    confirmSelectedTracks(selectedIds);
+  }
+
+  void confirmSelectedTracks(Set<String> selectedVideoIds) {
+    if (!state.awaitingConfirmation || state.tracks.isEmpty) return;
+    final selected = state.tracks
+        .where((t) => selectedVideoIds.contains(t.track.videoId))
+        .toList();
+    if (selected.isEmpty) {
+      dismiss();
+      return;
+    }
+    state = state.copyWith(
+      awaitingConfirmation: false,
+      trackCount: selected.length,
+      tracks: selected,
+    );
+    _syncPlaylistRecord(
+      playlistId: state.playlistId,
+      title: state.playlistTitle,
+      trackStates: selected,
+    );
+    _pumpWorkers(_runGeneration);
+  }
+
   void retryTrack(String videoId) {
     if (state.isCancelled) return;
     final idx = state.tracks.indexWhere((t) => t.track.videoId == videoId);
@@ -308,6 +344,7 @@ class BackendPlaylistDownloadNotifier
     _activeWorkers = 0;
     state = state.copyWith(
       isFetchingMetadata: false,
+      awaitingConfirmation: false,
       isCancelled: true,
       tracks: [
         for (final t in state.tracks)

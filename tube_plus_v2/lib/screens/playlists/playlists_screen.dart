@@ -14,7 +14,11 @@ import 'package:tube_plus_v2/widgets/download_queue_card.dart';
 import 'package:tube_plus_v2/widgets/reorder_proxy.dart';
 import 'package:tube_plus_v2/widgets/share_playlist_dialog.dart';
 
-void _downloadPlaylist(WidgetRef ref, UserPlaylist playlist) {
+Future<void> _downloadPlaylist(
+  BuildContext context,
+  WidgetRef ref,
+  UserPlaylist playlist,
+) async {
   if (playlist.tracks.isEmpty) {
     ref.read(snackBarNoticeProvider.notifier).show(
           'Add tracks to "${playlist.name}" before downloading.',
@@ -24,15 +28,28 @@ void _downloadPlaylist(WidgetRef ref, UserPlaylist playlist) {
   final isYouTubePlaylist = playlist.isYouTubeSource ||
       (playlist.tracks.length == 1 && playlist.tracks.first.isPlaylist);
   if (isYouTubePlaylist) {
-    ref.read(backendPlaylistDownloadProvider.notifier).startPlaylistDownload(
-          'https://www.youtube.com/playlist?list=${playlist.id}',
-        );
+    unawaited(
+      ref.read(backendPlaylistDownloadProvider.notifier).startPlaylistDownload(
+            'https://www.youtube.com/playlist?list=${playlist.id}',
+          ),
+    );
     return;
+  }
+  var tracksToDownload = playlist.tracks;
+  if (tracksToDownload.length > 25) {
+    final selectedIds = await showPlaylistDownloadCountDialog(
+      context,
+      playlistTitle: playlist.name,
+      tracks: tracksToDownload,
+    );
+    if (selectedIds == null || selectedIds.isEmpty) return;
+    tracksToDownload =
+        tracksToDownload.where((t) => selectedIds.contains(t.id)).toList();
   }
   final queue = ref.read(downloadQueueProvider.notifier);
   final offlineIds = ref.read(offlineProvider).songs.map((s) => s.id).toSet();
   var enqueued = 0;
-  for (final track in playlist.tracks) {
+  for (final track in tracksToDownload) {
     if (track.isPlaylist || offlineIds.contains(track.id)) continue;
     unawaited(queue.enqueueSong(track));
     enqueued++;
@@ -84,10 +101,11 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
               onFeedback: (msg) =>
                   ref.read(snackBarNoticeProvider.notifier).show(msg),
             ),
-            onDelete: () {
-              ref.read(playlistsProvider.notifier).deletePlaylist(active.id);
-              setState(() => _openPlaylistId = null);
-            },
+            onDelete: () => _confirmDeletePlaylist(
+              active,
+              offlineIds: offlineIds,
+              closeDetailOnDelete: true,
+            ),
           ),
         );
       }
@@ -269,10 +287,11 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                                   .read(snackBarNoticeProvider.notifier)
                                   .show(msg),
                             ),
-                            onDelete: () => ref
-                                .read(playlistsProvider.notifier)
-                                .deletePlaylist(pl.id),
-                            onDownload: () => _downloadPlaylist(ref, pl),
+                            onDelete: () => _confirmDeletePlaylist(
+                              pl,
+                              offlineIds: offlineIds,
+                            ),
+                            onDownload: () => _downloadPlaylist(context, ref, pl),
                           ),
                         ),
                       );
@@ -282,6 +301,69 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
         ),
       ],
     );
+  }
+
+  Future<void> _confirmDeletePlaylist(
+    UserPlaylist playlist, {
+    required Set<String> offlineIds,
+    bool closeDetailOnDelete = false,
+  }) async {
+    final offlineCount = playlist.tracks
+        .where((t) => t.isOffline || offlineIds.contains(t.id))
+        .length;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    final deleteWithSongs = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text('Delete "${playlist.name}"?'),
+          content: Text(
+            offlineCount > 0
+                ? 'This playlist has $offlineCount downloaded offline '
+                    'song${offlineCount == 1 ? '' : 's'}.'
+                : 'Remove "${playlist.name}" from your playlists?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            if (offlineCount > 0) ...[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Playlist Only'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colorScheme.error,
+                  foregroundColor: colorScheme.onError,
+                ),
+                child: const Text('Playlist & Songs'),
+              ),
+            ] else
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colorScheme.error,
+                  foregroundColor: colorScheme.onError,
+                ),
+                child: const Text('Delete'),
+              ),
+          ],
+        );
+      },
+    );
+
+    if (deleteWithSongs == null || !mounted) return;
+    ref.read(playlistsProvider.notifier).deletePlaylist(
+          playlist.id,
+          deleteOfflineSongs: deleteWithSongs,
+        );
+    if (closeDetailOnDelete) {
+      setState(() => _openPlaylistId = null);
+    }
   }
 
   Future<void> _showPlaylistEditorDialog({UserPlaylist? existing}) async {
@@ -691,7 +773,7 @@ class _PlaylistDetailView extends ConsumerWidget {
               child: FilledButton.tonalIcon(
                 onPressed: playlist.tracks.isEmpty
                     ? null
-                    : () => _downloadPlaylist(ref, playlist),
+                    : () => _downloadPlaylist(context, ref, playlist),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size(0, 48),
                   shape: RoundedRectangleBorder(
