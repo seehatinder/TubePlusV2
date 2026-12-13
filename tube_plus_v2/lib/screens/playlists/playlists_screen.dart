@@ -163,6 +163,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                     physics: const NeverScrollableScrollPhysics(),
                     buildDefaultDragHandles: false,
                     proxyDecorator: buildReorderProxyDecorator,
+                    onReorderStart: onReorderDragStart,
                     itemCount: filtered.length,
                     onReorderItem: (oldIndex, newIndex) => ref
                         .read(playlistsProvider.notifier)
@@ -625,6 +626,7 @@ class _PlaylistDetailView extends ConsumerWidget {
             physics: const NeverScrollableScrollPhysics(),
             buildDefaultDragHandles: false,
             proxyDecorator: buildReorderProxyDecorator,
+            onReorderStart: onReorderDragStart,
             itemCount: playlist.tracks.length,
             onReorderItem: (oldIndex, newIndex) => ref
                 .read(playlistsProvider.notifier)

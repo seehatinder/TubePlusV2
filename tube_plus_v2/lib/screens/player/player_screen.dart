@@ -485,21 +485,25 @@ class PlayerScreen extends ConsumerWidget {
           physics: const NeverScrollableScrollPhysics(),
           buildDefaultDragHandles: false,
           proxyDecorator: buildReorderProxyDecorator,
+          onReorderStart: onReorderDragStart,
           itemCount: player.queue.length,
           onReorderItem: (oldIndex, newIndex) => ref
               .read(playerProvider.notifier)
               .reorderQueue(oldIndex, newIndex),
-          itemBuilder: (context, i) => Padding(
+          itemBuilder: (context, i) => ReorderableDelayedDragStartListener(
             key: ObjectKey(player.queue[i]),
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _QueueTrackCard(
-              index: i,
-              item: player.queue[i],
-              isActive: i == player.currentIndex,
-              skipThumbnails: player.skipThumbnails,
-              onTap: () => ref.read(playerProvider.notifier).jumpToIndex(i),
-              onRemove: () =>
-                  ref.read(playerProvider.notifier).removeFromQueue(i),
+            index: i,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _QueueTrackCard(
+                index: i,
+                item: player.queue[i],
+                isActive: i == player.currentIndex,
+                skipThumbnails: player.skipThumbnails,
+                onTap: () => ref.read(playerProvider.notifier).jumpToIndex(i),
+                onRemove: () =>
+                    ref.read(playerProvider.notifier).removeFromQueue(i),
+              ),
             ),
           ),
         ),

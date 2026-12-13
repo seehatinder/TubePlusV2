@@ -124,6 +124,7 @@ class DownloadQueueCard extends ConsumerWidget {
               physics: const NeverScrollableScrollPhysics(),
               buildDefaultDragHandles: false,
               proxyDecorator: buildReorderProxyDecorator,
+              onReorderStart: onReorderDragStart,
               itemCount: pending.length,
               onReorderItem: notifier.reorderQueuedSongs,
               itemBuilder: (context, index) {
