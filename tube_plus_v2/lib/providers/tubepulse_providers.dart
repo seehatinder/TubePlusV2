@@ -753,6 +753,66 @@ class PlaylistsNotifier extends Notifier<List<UserPlaylist>> {
     ref.read(snackBarNoticeProvider.notifier).show('Playlist deleted.');
   }
 
+  void reorderPlaylists(
+    int oldIndex,
+    int newIndex, {
+    List<UserPlaylist>? visibleList,
+  }) {
+    if (visibleList == null) {
+      if (oldIndex < 0 ||
+          oldIndex >= state.length ||
+          newIndex < 0 ||
+          newIndex >= state.length) {
+        return;
+      }
+      final updated = [...state];
+      final moved = updated.removeAt(oldIndex);
+      updated.insert(newIndex, moved);
+      state = updated;
+      _persist();
+      return;
+    }
+
+    if (oldIndex < 0 ||
+        oldIndex >= visibleList.length ||
+        newIndex < 0 ||
+        newIndex >= visibleList.length) {
+      return;
+    }
+    final movedId = visibleList[oldIndex].id;
+    final targetId = visibleList[newIndex].id;
+    final fromIdx = state.indexWhere((p) => p.id == movedId);
+    final toIdx = state.indexWhere((p) => p.id == targetId);
+    if (fromIdx == -1 || toIdx == -1) return;
+    final updated = [...state];
+    final moved = updated.removeAt(fromIdx);
+    updated.insert(toIdx, moved);
+    state = updated;
+    _persist();
+  }
+
+  void reorderTrackInPlaylist(String playlistId, int oldIndex, int newIndex) {
+    state = [
+      for (final playlist in state)
+        if (playlist.id == playlistId)
+          () {
+            if (oldIndex < 0 ||
+                oldIndex >= playlist.tracks.length ||
+                newIndex < 0 ||
+                newIndex >= playlist.tracks.length) {
+              return playlist;
+            }
+            final updatedTracks = [...playlist.tracks];
+            final moved = updatedTracks.removeAt(oldIndex);
+            updatedTracks.insert(newIndex, moved);
+            return playlist.copyWith(tracks: updatedTracks);
+          }()
+        else
+          playlist,
+    ];
+    _persist();
+  }
+
   void addTrackToPlaylist(String playlistId, YouTubeItem track) {
     state = [
       for (final playlist in state)
