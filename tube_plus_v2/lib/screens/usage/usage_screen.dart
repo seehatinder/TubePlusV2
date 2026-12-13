@@ -14,26 +14,12 @@ class UsageScreen extends ConsumerStatefulWidget {
 }
 
 class _UsageScreenState extends ConsumerState<UsageScreen> {
-  final TextEditingController _webhookController = TextEditingController();
-  bool _initializedWebhook = false;
-
-  @override
-  void dispose() {
-    _webhookController.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(profileProvider);
     final themeMode = ref.watch(themeModeProvider);
     final player = ref.watch(playerProvider);
     final usage = ref.watch(usageProvider);
-
-    if (!_initializedWebhook && usage.webhookUrl.isNotEmpty) {
-      _webhookController.text = usage.webhookUrl;
-      _initializedWebhook = true;
-    }
 
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -42,12 +28,14 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
         ? profile.email
         : (profile.phone.isNotEmpty ? profile.phone : profile.displayName);
 
-    final audioOnlyBytes = usage.sessions
+    final historicalAudioBytes = usage.sessions
         .where((s) => s.isAudioOnly)
         .fold<int>(0, (sum, s) => sum + s.totalBytes);
-    final videoBytes = usage.sessions
+    final historicalVideoBytes = usage.sessions
         .where((s) => !s.isAudioOnly)
         .fold<int>(0, (sum, s) => sum + s.totalBytes);
+    final audioOnlyBytes = historicalAudioBytes + usage.liveAudioOnlyBytes;
+    final videoBytes = historicalVideoBytes + usage.liveVideoBytes;
     final totalRx = usage.sessions.fold<int>(0, (sum, s) => sum + s.rxBytes) +
         usage.liveRxBytes;
     final totalTx = usage.sessions.fold<int>(0, (sum, s) => sum + s.txBytes) +
@@ -241,88 +229,6 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
                 ],
               ),
             ],
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Backend Server Sync Card
-        Material(
-          color: colorScheme.surfaceContainer,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: colorScheme.outlineVariant),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-              Text('BACKEND SERVER SYNC', style: textTheme.labelSmall),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _webhookController,
-                      keyboardType: TextInputType.url,
-                      decoration: const InputDecoration(
-                        hintText: 'https://your-backend.example/sync',
-                        labelText: 'Custom HTTPS Backend URL',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.tonal(
-                    onPressed: () => ref
-                        .read(usageProvider.notifier)
-                        .saveWebhookUrl(_webhookController.text),
-                    style:
-                        FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                    child: const Text('Save URL'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Auto-forward analytics events'),
-                value: usage.autoForwardAnalytics,
-                onChanged: (v) => ref
-                    .read(usageProvider.notifier)
-                    .setAutoForwardAnalytics(v),
-              ),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                onPressed: usage.isSyncing
-                    ? null
-                    : () => ref.read(usageProvider.notifier).pushAllToBackend(),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(double.infinity, 48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                icon: usage.isSyncing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.cloud_upload_rounded),
-                label: const Text('Push All Data to Backend'),
-              ),
-              if (usage.lastPushedAt != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  'Last pushed: ${usage.lastPushedAt!.toLocal().toString().split('.').first} ${usage.lastPushSummary}',
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.secondary,
-                  ),
-                ),
-              ],
-            ],
-            ),
           ),
         ),
         const SizedBox(height: 16),

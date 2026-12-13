@@ -13,10 +13,7 @@ class LocalStorageService {
   static const _kOfflineTracks = 'tp_offline_tracks';
   static const _kOfflinePlaylists = 'tp_offline_playlists';
   static const _kProfile = 'tp_profile';
-  static const _kWebhookUrl = 'tp_webhook_url';
-  static const _kAutoForward = 'tp_auto_forward';
   static const _kUsageSessions = 'tp_usage_sessions';
-  static const _kLastSync = 'tp_last_sync';
   static const _kRecentQueries = 'tp_recent_queries';
 
   Future<ThemeMode> loadThemeMode() async {
@@ -112,26 +109,6 @@ class LocalStorageService {
     await prefs.setString(_kProfile, jsonEncode(profile.toJson()));
   }
 
-  Future<String> loadWebhookUrl() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_kWebhookUrl) ?? '';
-  }
-
-  Future<void> saveWebhookUrl(String url) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kWebhookUrl, url);
-  }
-
-  Future<bool> loadAutoForward() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_kAutoForward) ?? false;
-  }
-
-  Future<void> saveAutoForward(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_kAutoForward, value);
-  }
-
   Future<List<UsageSession>?> loadUsageSessions() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kUsageSessions);
@@ -148,17 +125,6 @@ class LocalStorageService {
       _kUsageSessions,
       jsonEncode(sessions.map((s) => s.toJson()).toList()),
     );
-  }
-
-  Future<DateTime?> loadLastSync() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kLastSync);
-    return raw == null ? null : DateTime.tryParse(raw);
-  }
-
-  Future<void> saveLastSync(DateTime timestamp) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kLastSync, timestamp.toIso8601String());
   }
 
   Future<List<String>?> loadRecentQueries() async {

@@ -1,13 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/services/audio_playback_service.dart';
 import 'package:tube_plus_v2/services/local_storage_service.dart';
+import 'package:tube_plus_v2/services/traffic_meter_service.dart';
 import 'package:tube_plus_v2/services/url_feed_resolver.dart';
 import 'package:tube_plus_v2/services/youtube_search_service.dart';
 import 'package:tube_plus_v2/utils/app_logger.dart';
@@ -223,27 +222,21 @@ class UsageState {
     this.liveElapsedSeconds = 0,
     this.liveRxBytes = 0,
     this.liveTxBytes = 0,
+    this.liveAudioOnlyBytes = 0,
+    this.liveVideoBytes = 0,
     this.liveTracksPlayed = 0,
     this.sessions = const [],
     this.granularity = UsageGranularity.hourly,
-    this.webhookUrl = '',
-    this.autoForwardAnalytics = false,
-    this.isSyncing = false,
-    this.lastPushedAt,
-    this.lastPushSummary = '',
   });
 
   final int liveElapsedSeconds;
   final int liveRxBytes;
   final int liveTxBytes;
+  final int liveAudioOnlyBytes;
+  final int liveVideoBytes;
   final int liveTracksPlayed;
   final List<UsageSession> sessions;
   final UsageGranularity granularity;
-  final String webhookUrl;
-  final bool autoForwardAnalytics;
-  final bool isSyncing;
-  final DateTime? lastPushedAt;
-  final String lastPushSummary;
 
   int get liveTotalBytes => liveRxBytes + liveTxBytes;
 
@@ -251,27 +244,21 @@ class UsageState {
     int? liveElapsedSeconds,
     int? liveRxBytes,
     int? liveTxBytes,
+    int? liveAudioOnlyBytes,
+    int? liveVideoBytes,
     int? liveTracksPlayed,
     List<UsageSession>? sessions,
     UsageGranularity? granularity,
-    String? webhookUrl,
-    bool? autoForwardAnalytics,
-    bool? isSyncing,
-    DateTime? lastPushedAt,
-    String? lastPushSummary,
   }) {
     return UsageState(
       liveElapsedSeconds: liveElapsedSeconds ?? this.liveElapsedSeconds,
       liveRxBytes: liveRxBytes ?? this.liveRxBytes,
       liveTxBytes: liveTxBytes ?? this.liveTxBytes,
+      liveAudioOnlyBytes: liveAudioOnlyBytes ?? this.liveAudioOnlyBytes,
+      liveVideoBytes: liveVideoBytes ?? this.liveVideoBytes,
       liveTracksPlayed: liveTracksPlayed ?? this.liveTracksPlayed,
       sessions: sessions ?? this.sessions,
       granularity: granularity ?? this.granularity,
-      webhookUrl: webhookUrl ?? this.webhookUrl,
-      autoForwardAnalytics: autoForwardAnalytics ?? this.autoForwardAnalytics,
-      isSyncing: isSyncing ?? this.isSyncing,
-      lastPushedAt: lastPushedAt ?? this.lastPushedAt,
-      lastPushSummary: lastPushSummary ?? this.lastPushSummary,
     );
   }
 }
@@ -1026,7 +1013,6 @@ class ProfileNotifier extends Notifier<UserProfile> {
       uid: '${provider.name}-${DateTime.now().millisecondsSinceEpoch}',
     );
     await ref.read(localStorageServiceProvider).saveProfile(state);
-    await ref.read(usageProvider.notifier).pushAllToBackend();
     ref.read(snackBarNoticeProvider.notifier).show(
           'Signed in via ${provider.label} & merged local library.',
         );
@@ -1044,6 +1030,10 @@ class ProfileNotifier extends Notifier<UserProfile> {
 
 class UsageNotifier extends Notifier<UsageState> {
   Timer? _timer;
+  int _zeroTrafficPlayingStreak = 0;
+  final DateTime _sessionStartedAt = DateTime.now();
+  final String _liveSessionId =
+      'sess-live-${DateTime.now().millisecondsSinceEpoch}';
 
   static final List<UsageSession> _seedSessions = [
     UsageSession(
@@ -1078,9 +1068,7 @@ class UsageNotifier extends Notifier<UsageState> {
   @override
   UsageState build() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      state = state.copyWith(liveElapsedSeconds: state.liveElapsedSeconds + 1);
-    });
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
     ref.onDispose(() => _timer?.cancel());
     _hydrate();
     return UsageState(sessions: _seedSessions);
@@ -1088,24 +1076,95 @@ class UsageNotifier extends Notifier<UsageState> {
 
   Future<void> _hydrate() async {
     final storage = ref.read(localStorageServiceProvider);
-    final webhook = await storage.loadWebhookUrl();
-    final autoForward = await storage.loadAutoForward();
     final sessions = await storage.loadUsageSessions();
-    final lastSync = await storage.loadLastSync();
+    if (sessions != null && sessions.isNotEmpty) {
+      state = state.copyWith(sessions: sessions);
+    }
+    await ref.read(trafficMeterServiceProvider).sampleDelta();
+  }
+
+  Future<void> _onTick() async {
+    final nextElapsed = state.liveElapsedSeconds + 1;
+    final player = ref.read(playerProvider);
+    final track = player.currentTrack;
+    final isOfflinePlayback = track?.isOffline ?? false;
+    final isAudioOnly = isOfflinePlayback || player.dataSaverPreset.isAudioOnly;
+
+    int deltaRx = 0;
+    int deltaTx = 0;
+
+    if (!isOfflinePlayback) {
+      final sampled = await ref.read(trafficMeterServiceProvider).sampleDelta();
+      if (sampled != null && (sampled.rxBytes > 0 || sampled.txBytes > 0)) {
+        _zeroTrafficPlayingStreak = 0;
+        deltaRx = sampled.rxBytes;
+        deltaTx = sampled.txBytes;
+      } else if (player.isPlaying && track != null) {
+        final shouldEstimate = sampled == null ||
+            (player.useYouTubeIframe && ++_zeroTrafficPlayingStreak >= 2);
+        if (shouldEstimate) {
+          deltaRx = switch (player.dataSaverPreset) {
+            DataSaverPreset.maxAudioSaver => 6 * 1024,
+            DataSaverPreset.audioOnly => 16 * 1024,
+            DataSaverPreset.standardVideo => 180 * 1024,
+          };
+          deltaTx = (deltaRx * 0.03).round();
+        }
+      } else {
+        _zeroTrafficPlayingStreak = 0;
+      }
+    }
+
+    final totalDelta = deltaRx + deltaTx;
+    final nextRx = state.liveRxBytes + deltaRx;
+    final nextTx = state.liveTxBytes + deltaTx;
 
     state = state.copyWith(
-      webhookUrl: webhook,
-      autoForwardAnalytics: autoForward,
-      sessions: sessions ?? state.sessions,
-      lastPushedAt: lastSync,
+      liveElapsedSeconds: nextElapsed,
+      liveRxBytes: nextRx,
+      liveTxBytes: nextTx,
+      liveAudioOnlyBytes:
+          state.liveAudioOnlyBytes + (isAudioOnly ? totalDelta : 0),
+      liveVideoBytes: state.liveVideoBytes + (!isAudioOnly ? totalDelta : 0),
     );
+
+    if (nextElapsed % 30 == 0 && (nextRx + nextTx) > 0) {
+      _persistLiveSessionSnapshot(isAudioOnly: isAudioOnly);
+    }
+  }
+
+  void _persistLiveSessionSnapshot({required bool isAudioOnly}) {
+    final snapshot = UsageSession(
+      id: _liveSessionId,
+      startedAt: _sessionStartedAt,
+      durationSeconds: state.liveElapsedSeconds,
+      tracksPlayed: state.liveTracksPlayed,
+      rxBytes: state.liveRxBytes,
+      txBytes: state.liveTxBytes,
+      isAudioOnly: isAudioOnly,
+    );
+    final updated = [
+      snapshot,
+      ...state.sessions.where((s) => s.id != _liveSessionId),
+    ].take(30).toList();
+    state = state.copyWith(sessions: updated);
+    ref.read(localStorageServiceProvider).saveUsageSessions(updated);
   }
 
   void recordNetworkTraffic({required int rxBytes, required int txBytes}) {
     if (rxBytes <= 0 && txBytes <= 0) return;
+    final player = ref.read(playerProvider);
+    final track = player.currentTrack;
+    if (track?.isOffline == true) return;
+    final isAudioOnly = player.dataSaverPreset.isAudioOnly;
+    final total = rxBytes + txBytes;
+
     state = state.copyWith(
       liveRxBytes: state.liveRxBytes + rxBytes,
       liveTxBytes: state.liveTxBytes + txBytes,
+      liveAudioOnlyBytes:
+          state.liveAudioOnlyBytes + (isAudioOnly ? total : 0),
+      liveVideoBytes: state.liveVideoBytes + (!isAudioOnly ? total : 0),
     );
   }
 
@@ -1117,74 +1176,6 @@ class UsageNotifier extends Notifier<UsageState> {
 
   void setGranularity(UsageGranularity granularity) {
     state = state.copyWith(granularity: granularity);
-  }
-
-  Future<void> saveWebhookUrl(String url) async {
-    final trimmed = url.trim();
-    state = state.copyWith(webhookUrl: trimmed);
-    await ref.read(localStorageServiceProvider).saveWebhookUrl(trimmed);
-    ref.read(snackBarNoticeProvider.notifier).show(
-          trimmed.isEmpty
-              ? 'Cleared custom backend URL.'
-              : 'Saved custom HTTPS backend URL.',
-        );
-  }
-
-  Future<void> setAutoForwardAnalytics(bool enabled) async {
-    state = state.copyWith(autoForwardAnalytics: enabled);
-    await ref.read(localStorageServiceProvider).saveAutoForward(enabled);
-  }
-
-  Future<void> pushAllToBackend() async {
-    if (state.isSyncing) return;
-    state = state.copyWith(isSyncing: true);
-
-    final playlists = ref.read(playlistsProvider);
-    final offline = ref.read(offlineProvider);
-    final profile = ref.read(profileProvider);
-
-    final payload = {
-      'profile': profile.toJson(),
-      'playlists': playlists.map((p) => p.toJson()).toList(),
-      'offlineSongs': offline.songs.map((s) => s.toJson()).toList(),
-      'offlinePlaylists': offline.playlists.map((p) => p.toJson()).toList(),
-      'sessions': state.sessions.map((s) => s.toJson()).toList(),
-      'liveSession': {
-        'elapsedSeconds': state.liveElapsedSeconds,
-        'rxBytes': state.liveRxBytes,
-        'txBytes': state.liveTxBytes,
-        'tracksPlayed': state.liveTracksPlayed,
-      },
-    };
-
-    if (state.webhookUrl.startsWith('https://')) {
-      try {
-        await http.post(
-          Uri.parse(state.webhookUrl),
-          headers: const {'Content-Type': 'application/json'},
-          body: jsonEncode(payload),
-        );
-      } catch (_) {
-        // Local persistence still succeeds even if remote webhook is unreachable.
-      }
-    }
-
-    final now = DateTime.now();
-    await ref.read(localStorageServiceProvider).saveLastSync(now);
-    await ref
-        .read(localStorageServiceProvider)
-        .saveUsageSessions(state.sessions);
-
-    final summary =
-        '(${playlists.length} playlists · ${offline.songs.length} tracks · ${state.sessions.length} sessions)';
-    state = state.copyWith(
-      isSyncing: false,
-      lastPushedAt: now,
-      lastPushSummary: summary,
-    );
-    ref
-        .read(snackBarNoticeProvider.notifier)
-        .show('Synced local data $summary.');
   }
 }
 
@@ -1322,6 +1313,10 @@ class DiscoverNotifier extends Notifier<DiscoverState> {
 
 final localStorageServiceProvider = Provider<LocalStorageService>(
   (ref) => LocalStorageService(),
+);
+
+final trafficMeterServiceProvider = Provider<TrafficMeterService>(
+  (ref) => TrafficMeterService(),
 );
 
 final audioPlaybackServiceProvider = Provider<AudioPlaybackService>((ref) {

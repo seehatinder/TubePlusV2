@@ -11,6 +11,7 @@ import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/player/player_screen.dart';
 import 'package:tube_plus_v2/screens/usage/usage_screen.dart';
 import 'package:tube_plus_v2/services/audio_playback_service.dart';
+import 'package:tube_plus_v2/services/traffic_meter_service.dart';
 import 'package:tube_plus_v2/services/youtube_search_service.dart';
 import 'package:tube_plus_v2/services/youtube_stream_resolver.dart';
 import 'package:tube_plus_v2/theme/tubepulse_theme.dart';
@@ -106,6 +107,11 @@ class _FakeAudioPlaybackService implements AudioPlaybackService {
   }
 }
 
+class _FakeTrafficMeterService extends TrafficMeterService {
+  @override
+  Future<TrafficDelta?> sampleDelta() async => null;
+}
+
 void main() {
   setUpAll(() {
     GoogleFonts.config.allowRuntimeFetching = false;
@@ -122,6 +128,9 @@ void main() {
           ),
           audioPlaybackServiceProvider.overrideWithValue(
             _FakeAudioPlaybackService(),
+          ),
+          trafficMeterServiceProvider.overrideWithValue(
+            _FakeTrafficMeterService(),
           ),
         ],
         child: const TubePulseApp(),
@@ -178,10 +187,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Offline Library'), findsOneWidget);
 
-    // Navigate to Usage tab
+    // Navigate to Usage tab and confirm Backend Server Sync is removed & live data meters
     await tester.tap(find.text('Usage'));
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
     expect(find.text('Profile, Theme & Usage'), findsOneWidget);
+    expect(find.text('BACKEND SERVER SYNC'), findsNothing);
     await tester.scrollUntilVisible(
       find.text('CURRENT LIVE SESSION'),
       250,
@@ -193,5 +205,6 @@ void main() {
           .first,
     );
     expect(find.text('CURRENT LIVE SESSION'), findsOneWidget);
+    expect(find.text('0 B'), findsNothing);
   });
 }
