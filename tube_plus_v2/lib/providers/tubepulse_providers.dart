@@ -389,7 +389,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final initialState =
         restorePlayerStateFromMap(initialRestored) ?? const PlayerState();
     if (handler != null && initialState.queue.isNotEmpty) {
-      handler.updateQueueItems(initialState.queue);
+      handler.updateQueueItems(
+        initialState.queue,
+        currentIndex: initialState.currentIndex,
+        title: initialState.activePlaylistTitle,
+      );
     }
     _hydratePrefs();
     return initialState;
@@ -509,7 +513,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   void _persistPlayerState({bool syncAudioHandler = true}) {
     if (syncAudioHandler) {
-      ref.read(audioHandlerProvider)?.updateQueueItems(state.queue);
+      ref.read(audioHandlerProvider)?.updateQueueItems(
+            state.queue,
+            currentIndex: state.currentIndex,
+            title: state.activePlaylistTitle,
+          );
     }
     unawaited(
       ref.read(localStorageServiceProvider).saveLastPlayerState(
@@ -661,8 +669,17 @@ class PlayerNotifier extends Notifier<PlayerState> {
       unawaited(prevDownload.closeServer());
     }
 
-    // Immediately stop any previous audio so it doesn't keep playing while
-    // the newly selected song is connecting or buffering.
+    // Immediately pause any previous audio so it doesn't keep playing while
+    // the newly selected song is connecting or buffering, without emitting
+    // ProcessingState.idle (which would cause Android Auto to exit Now Playing).
+    final audioHandler = ref.read(audioHandlerProvider);
+    audioHandler?.setSwitchingTrack(true);
+    audioHandler?.setCurrentTrack(track);
+    audioHandler?.updateQueueItems(
+      state.queue,
+      currentIndex: state.currentIndex,
+      title: state.activePlaylistTitle,
+    );
     state = state.copyWith(
       isBuffering: true,
       isPlaying: false,
@@ -671,8 +688,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
       progress: 0.0,
       clearError: true,
     );
-    await ref.read(audioPlaybackServiceProvider).stop();
-    if (gen != _playGeneration) return;
+    await ref.read(audioPlaybackServiceProvider).pause();
+    if (gen != _playGeneration) {
+      audioHandler?.setSwitchingTrack(false);
+      return;
+    }
 
     final offlineMatch =
         ref.read(offlineProvider).songs.where((s) => s.id == track.id).firstOrNull;
@@ -737,6 +757,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
               overrideStreamUri: parallelPlayUri,
             );
         _hasLoadedAudioSource = true;
+        audioHandler?.setSwitchingTrack(false);
       } catch (e, s) {
         final activeProg = _activeProgressiveDownload;
         if (parallelPlayUri != null &&
@@ -759,11 +780,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
                 streamProxyBaseUrl: state.streamProxyUrl,
               );
           _hasLoadedAudioSource = true;
+          audioHandler?.setSwitchingTrack(false);
         } else {
           rethrow;
         }
       }
     } catch (e, s) {
+      audioHandler?.setSwitchingTrack(false);
       if (gen != _playGeneration) return;
       AppLogger.error(
         'PlayerNotifier',

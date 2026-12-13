@@ -28,6 +28,10 @@ class TubePulseAudioHandler extends BaseAudioHandler
   Future<void> Function()? onExternalPause;
   Future<void> Function(Duration position)? onExternalSeek;
   bool _externalMode = false;
+  bool _isSwitchingTrack = false;
+  int? _queueIndex;
+  List<String> _lastQueueIds = const [];
+  String? _lastQueueTitle;
 
   List<MediaItem> _offlineItems = const [];
   List<UserPlaylist> _offlinePlaylists = const [];
@@ -36,6 +40,13 @@ class TubePulseAudioHandler extends BaseAudioHandler
   void setCurrentTrack(YouTubeItem item) {
     final media = toMediaItem(item);
     mediaItem.add(media);
+  }
+
+  void setSwitchingTrack(bool switching) {
+    _isSwitchingTrack = switching;
+    if (!_externalMode) {
+      playbackState.add(_transformEvent(_player.playbackEvent));
+    }
   }
 
   void setExternalMode(bool enabled) {
@@ -71,8 +82,51 @@ class TubePulseAudioHandler extends BaseAudioHandler
     );
   }
 
-  void updateQueueItems(List<YouTubeItem> items) {
-    queue.add(items.map(toMediaItem).toList());
+  void updateQueueItems(
+    List<YouTubeItem> items, {
+    int? currentIndex,
+    String? title,
+  }) {
+    final nextTitle = title ?? 'Up Next';
+    if (items.isEmpty) {
+      _queueIndex = null;
+      if (_lastQueueIds.isNotEmpty) {
+        _lastQueueIds = const [];
+        queue.add(const []);
+      }
+      if (_lastQueueTitle != nextTitle) {
+        _lastQueueTitle = nextTitle;
+        queueTitle.add(nextTitle);
+      }
+      return;
+    }
+
+    final clampedIndex = currentIndex?.clamp(0, items.length - 1);
+    final indexChanged = clampedIndex != null && clampedIndex != _queueIndex;
+    if (clampedIndex != null) {
+      _queueIndex = clampedIndex;
+    }
+    if (_lastQueueTitle != nextTitle) {
+      _lastQueueTitle = nextTitle;
+      queueTitle.add(nextTitle);
+    }
+
+    var changed = items.length != _lastQueueIds.length;
+    if (!changed) {
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].id != _lastQueueIds[i]) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      _lastQueueIds = [for (final item in items) item.id];
+      queue.add(items.map(toMediaItem).toList());
+    }
+    if ((changed || indexChanged) && !_externalMode) {
+      playbackState.add(_transformEvent(_player.playbackEvent));
+    }
   }
 
   void updateMediaTree({
@@ -223,6 +277,7 @@ class TubePulseAudioHandler extends BaseAudioHandler
   @override
   Future<void> skipToNext() async {
     if (onSkipNext != null) {
+      setSwitchingTrack(true);
       await onSkipNext!();
     }
   }
@@ -230,6 +285,7 @@ class TubePulseAudioHandler extends BaseAudioHandler
   @override
   Future<void> skipToPrevious() async {
     if (onSkipPrevious != null) {
+      setSwitchingTrack(true);
       await onSkipPrevious!();
     }
   }
@@ -247,10 +303,24 @@ class TubePulseAudioHandler extends BaseAudioHandler
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
+    final mappedState = (_isSwitchingTrack &&
+            _player.processingState == ProcessingState.idle)
+        ? AudioProcessingState.buffering
+        : const {
+            ProcessingState.idle: AudioProcessingState.idle,
+            ProcessingState.loading: AudioProcessingState.loading,
+            ProcessingState.buffering: AudioProcessingState.buffering,
+            ProcessingState.ready: AudioProcessingState.ready,
+            ProcessingState.completed: AudioProcessingState.completed,
+          }[_player.processingState]!;
+
     return PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
-        if (_player.playing) MediaControl.pause else MediaControl.play,
+        if (_player.playing || _isSwitchingTrack)
+          MediaControl.pause
+        else
+          MediaControl.play,
         MediaControl.skipToNext,
         MediaControl.stop,
       ],
@@ -260,18 +330,12 @@ class TubePulseAudioHandler extends BaseAudioHandler
         MediaAction.seekBackward,
       },
       androidCompactActionIndices: const [0, 1, 2],
-      processingState: const {
-        ProcessingState.idle: AudioProcessingState.idle,
-        ProcessingState.loading: AudioProcessingState.loading,
-        ProcessingState.buffering: AudioProcessingState.buffering,
-        ProcessingState.ready: AudioProcessingState.ready,
-        ProcessingState.completed: AudioProcessingState.completed,
-      }[_player.processingState]!,
-      playing: _player.playing,
+      processingState: mappedState,
+      playing: _player.playing || _isSwitchingTrack,
       updatePosition: _player.position,
       bufferedPosition: _player.bufferedPosition,
       speed: _player.speed,
-      queueIndex: event.currentIndex,
+      queueIndex: _queueIndex ?? event.currentIndex,
     );
   }
 }
