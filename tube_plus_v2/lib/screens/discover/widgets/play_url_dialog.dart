@@ -1,12 +1,17 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:tube_plus_v2/providers/backend_playlist_download_provider.dart';
 
 Future<void> showPlayUrlDialog(
   BuildContext context, {
   required ValueChanged<String> onPlayUrl,
+  ValueChanged<String>? onDownloadPlaylist,
 }) {
   return showDialog<void>(
     context: context,
-    builder: (context) => PlayUrlDialog(onPlayUrl: onPlayUrl),
+    builder: (context) => PlayUrlDialog(
+      onPlayUrl: onPlayUrl,
+      onDownloadPlaylist: onDownloadPlaylist,
+    ),
   );
 }
 
@@ -14,9 +19,11 @@ class PlayUrlDialog extends StatefulWidget {
   const PlayUrlDialog({
     super.key,
     required this.onPlayUrl,
+    this.onDownloadPlaylist,
   });
 
   final ValueChanged<String> onPlayUrl;
+  final ValueChanged<String>? onDownloadPlaylist;
 
   @override
   State<PlayUrlDialog> createState() => _PlayUrlDialogState();
@@ -36,6 +43,13 @@ class _PlayUrlDialogState extends State<PlayUrlDialog> {
     if (value.isEmpty) return;
     Navigator.of(context).pop();
     widget.onPlayUrl(value);
+  }
+
+  void _downloadPlaylist() {
+    final value = _urlController.text.trim();
+    if (value.isEmpty || widget.onDownloadPlaylist == null) return;
+    Navigator.of(context).pop();
+    widget.onDownloadPlaylist!(value);
   }
 
   @override
@@ -104,6 +118,37 @@ class _PlayUrlDialogState extends State<PlayUrlDialog> {
                 );
               },
             ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _urlController,
+              builder: (context, value, _) {
+                final isPlaylist =
+                    BackendPlaylistDownloadNotifier.isYouTubePlaylistUrl(
+                  value.text,
+                );
+                if (!isPlaylist) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.playlist_play_rounded,
+                        size: 18,
+                        color: colorScheme.secondary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'YouTube playlist detected — tap Download Playlist to save all tracks offline.',
+                          style: textTheme.labelSmall?.copyWith(
+                            color: colorScheme.secondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),
@@ -118,15 +163,40 @@ class _PlayUrlDialogState extends State<PlayUrlDialog> {
         ValueListenableBuilder<TextEditingValue>(
           valueListenable: _urlController,
           builder: (context, value, _) {
-            return FilledButton(
-              onPressed: value.text.trim().isEmpty ? null : _submit,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+            final isPlaylist = widget.onDownloadPlaylist != null &&
+                BackendPlaylistDownloadNotifier.isYouTubePlaylistUrl(
+                  value.text,
+                );
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (isPlaylist)
+                  FilledButton.tonalIcon(
+                    onPressed: _downloadPlaylist,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(
+                      Icons.download_for_offline_outlined,
+                      size: 18,
+                    ),
+                    label: const Text('Download Playlist'),
+                  ),
+                FilledButton(
+                  onPressed: value.text.trim().isEmpty ? null : _submit,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text('Play Now'),
                 ),
-              ),
-              child: const Text('Play Now'),
+              ],
             );
           },
         ),

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/download_queue_provider.dart';
 import 'package:tube_plus_v2/services/audio_playback_service.dart';
+import 'package:tube_plus_v2/services/backend_playlist_service.dart';
 import 'package:tube_plus_v2/services/background_audio_handler.dart';
 import 'package:tube_plus_v2/services/local_storage_service.dart';
 import 'package:tube_plus_v2/services/offline_download_service.dart';
@@ -538,6 +539,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
     String? playlistTitle,
   }) async {
     if (items.isEmpty) return;
+    if (items.length == 1 && items.first.isPlaylist && !items.first.isDirectUrl) {
+      await playItem(items.first, playlistTitleOverride: playlistTitle);
+      return;
+    }
     final offlineSongs = ref.read(offlineProvider).songs;
     final resolvedItems = [
       for (final item in items)
@@ -557,23 +562,72 @@ class PlayerNotifier extends Notifier<PlayerState> {
     await _startTrack(resolvedItems[safeIndex]);
   }
 
-  Future<void> playItem(YouTubeItem item) async {
+  Future<void> playItem(
+    YouTubeItem item, {
+    String? playlistTitleOverride,
+  }) async {
     final service = ref.read(audioPlaybackServiceProvider);
 
     if (item.isPlaylist && !item.isDirectUrl) {
+      final displayTitle = playlistTitleOverride ?? item.title;
       try {
-        final tracks = await service.fetchPlaylistTracks(item.id);
+        var tracks = const <YouTubeItem>[];
+        Object? directError;
+        try {
+          tracks = await service.fetchPlaylistTracks(item.id);
+        } catch (e, s) {
+          directError = e;
+          AppLogger.error(
+            'PlayerNotifier',
+            'Direct playlist browse failed for "$displayTitle" (${item.id}), trying backend /playlist',
+            e,
+            s,
+          );
+        }
+
+        if (tracks.isEmpty && state.streamProxyUrl.trim().isNotEmpty) {
+          try {
+            final backend = await BackendPlaylistService().fetchPlaylistMetadata(
+              baseUrl: state.streamProxyUrl.trim(),
+              playlistUrl: 'https://www.youtube.com/playlist?list=${item.id}',
+              preset: state.dataSaverPreset,
+            );
+            tracks = [
+              for (final t in backend.tracks)
+                YouTubeItem(
+                  id: t.videoId,
+                  title: t.title,
+                  channel: t.artist,
+                  thumbnailUrl: 'https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg',
+                  publishedAt: DateTime.now(),
+                  durationLabel: t.formattedDuration,
+                ),
+            ];
+          } catch (e, s) {
+            AppLogger.error(
+              'PlayerNotifier',
+              'Backend /playlist fallback failed for "$displayTitle" (${item.id})',
+              e,
+              s,
+            );
+            if (directError != null) rethrow;
+            rethrow;
+          }
+        } else if (tracks.isEmpty && directError != null) {
+          throw directError;
+        }
+
         if (tracks.isEmpty) {
           ref
               .read(snackBarNoticeProvider.notifier)
-              .show('No playable tracks found in "${item.title}".');
+              .show('No playable tracks found in "$displayTitle".');
           return;
         }
-        await playQueue(tracks, startIndex: 0, playlistTitle: item.title);
+        await playQueue(tracks, startIndex: 0, playlistTitle: displayTitle);
       } catch (e, s) {
         AppLogger.error(
           'PlayerNotifier',
-          'Could not load playlist "${item.title}" (${item.id})',
+          'Could not load playlist "$displayTitle" (${item.id})',
           e,
           s,
         );
@@ -1205,6 +1259,40 @@ class PlaylistsNotifier extends Notifier<List<UserPlaylist>> {
     ref
         .read(snackBarNoticeProvider.notifier)
         .show('Saved playlist "${playlistItem.title}".');
+  }
+
+  /// Creates or updates a YouTube-sourced playlist with its resolved tracks
+  /// using [playlistId] as the stable playlist ID.
+  void upsertYouTubePlaylist({
+    required String playlistId,
+    required String name,
+    required List<YouTubeItem> tracks,
+    String category = 'Music',
+  }) {
+    final trimmedName = name.trim().isEmpty ? 'YouTube Playlist' : name.trim();
+    final idx = state.indexWhere((p) => p.id == playlistId);
+    if (idx != -1) {
+      final existing = state[idx];
+      final updated = [...state];
+      updated[idx] = existing.copyWith(
+        name: trimmedName,
+        isYouTubeSource: true,
+        tracks: tracks,
+      );
+      state = updated;
+      _persist();
+      return;
+    }
+
+    final created = UserPlaylist(
+      id: playlistId,
+      name: trimmedName,
+      category: category,
+      isYouTubeSource: true,
+      tracks: tracks,
+    );
+    state = [created, ...state];
+    _persist();
   }
 }
 

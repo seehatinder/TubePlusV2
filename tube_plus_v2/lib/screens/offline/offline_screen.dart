@@ -8,10 +8,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
+import 'package:tube_plus_v2/providers/backend_playlist_download_provider.dart';
 import 'package:tube_plus_v2/providers/download_queue_provider.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/add_to_playlist_dialog.dart';
 import 'package:tube_plus_v2/services/offline_file_helper.dart';
+import 'package:tube_plus_v2/widgets/backend_playlist_download_card.dart';
 import 'package:tube_plus_v2/widgets/download_queue_card.dart';
 
 class OfflineScreen extends ConsumerStatefulWidget {
@@ -204,6 +206,7 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
     final offline = ref.watch(offlineProvider);
     final playlists = ref.watch(playlistsProvider);
     final dlQueue = ref.watch(downloadQueueProvider);
+    final backendPlaylistDl = ref.watch(backendPlaylistDownloadProvider);
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final playlistsBySongId = <String, List<UserPlaylist>>{};
@@ -393,6 +396,13 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
             ),
           ),
         ),
+        if (backendPlaylistDl.isVisible)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(20, 4, 20, 10),
+              child: BackendPlaylistDownloadCard(),
+            ),
+          ),
         if (dlQueue.isDownloading ||
             dlQueue.queuedSongs.isNotEmpty ||
             dlQueue.completedOrFailedSongs.isNotEmpty)

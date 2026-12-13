@@ -324,10 +324,9 @@ class YouTubeResultCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (!item.isPlaylist &&
-                              (onSaveOffline != null ||
-                                  (isSavedOffline &&
-                                      onDeleteOffline != null))) ...[
+                          if (onSaveOffline != null ||
+                              (isSavedOffline &&
+                                  onDeleteOffline != null)) ...[
                             const SizedBox(width: 8),
                             Expanded(
                               child: Tooltip(
@@ -337,7 +336,9 @@ class YouTubeResultCard extends StatelessWidget {
                                         ? 'Queued · Tap to remove'
                                         : isSavedOffline
                                             ? 'Delete Offline Song'
-                                            : 'Save Offline',
+                                            : item.isPlaylist
+                                                ? 'Download Playlist'
+                                                : 'Save Offline',
                                 child: OutlinedButton(
                                   onPressed: (isDownloading || isQueued)
                                       ? onCancelDownload

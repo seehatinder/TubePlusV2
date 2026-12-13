@@ -302,7 +302,33 @@ class JustAudioPlaybackService implements AudioPlaybackService {
 
       final json = jsonDecode(response.body);
       final items = <YouTubeItem>[];
-      _collectPlaylistVideos(json, items);
+      final seenIds = <String>{};
+      _collectPlaylistVideos(json, items, seenIds);
+
+      if (items.isEmpty) {
+        final nextResponse = await _http.post(
+          Uri.parse(
+            'https://www.youtube.com/youtubei/v1/next?prettyPrint=false',
+          ),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'context': {
+              'client': {
+                'clientName': 'WEB',
+                'clientVersion': '2.20250312.04.00',
+                'hl': 'en',
+                'gl': 'US',
+              },
+            },
+            'playlistId': playlistId,
+          }),
+        );
+        if (nextResponse.statusCode >= 200 && nextResponse.statusCode < 300) {
+          final nextJson = jsonDecode(nextResponse.body);
+          _collectPlaylistVideos(nextJson, items, seenIds);
+        }
+      }
+
       return items.take(25).toList();
     } catch (e, s) {
       AppLogger.error(
@@ -315,27 +341,40 @@ class JustAudioPlaybackService implements AudioPlaybackService {
     }
   }
 
-  void _collectPlaylistVideos(dynamic node, List<YouTubeItem> out) {
+  void _collectPlaylistVideos(
+    dynamic node,
+    List<YouTubeItem> out,
+    Set<String> seenIds,
+  ) {
     if (out.length >= 25) return;
     if (node is Map) {
-      final renderer = node['playlistVideoRenderer'];
+      final renderer = node['playlistVideoRenderer'] ??
+          node['playlistPanelVideoRenderer'] ??
+          node['gridVideoRenderer'];
       if (renderer is Map) {
         final id = renderer['videoId'] as String?;
-        final titleRuns = renderer['title']?['runs'] as List<dynamic>?;
+        final titleMap = renderer['title'] as Map?;
+        final titleRuns = titleMap?['runs'] as List<dynamic>?;
         final title = titleRuns
                 ?.whereType<Map>()
                 .map((r) => r['text']?.toString() ?? '')
                 .join() ??
+            titleMap?['simpleText'] as String? ??
             '';
-        final channelRuns =
-            renderer['shortBylineText']?['runs'] as List<dynamic>?;
+        final channelMap = (renderer['shortBylineText'] ??
+            renderer['longBylineText']) as Map?;
+        final channelRuns = channelMap?['runs'] as List<dynamic>?;
         final channel = channelRuns
                 ?.whereType<Map>()
                 .map((r) => r['text']?.toString() ?? '')
                 .join() ??
+            channelMap?['simpleText'] as String? ??
             'YouTube';
         final dur = renderer['lengthText']?['simpleText'] as String? ?? '';
-        if (id != null && id.isNotEmpty && title.isNotEmpty) {
+        if (id != null &&
+            id.isNotEmpty &&
+            title.isNotEmpty &&
+            seenIds.add(id)) {
           out.add(
             YouTubeItem(
               id: id,
@@ -350,11 +389,11 @@ class JustAudioPlaybackService implements AudioPlaybackService {
         return;
       }
       for (final value in node.values) {
-        _collectPlaylistVideos(value, out);
+        _collectPlaylistVideos(value, out, seenIds);
       }
     } else if (node is List) {
       for (final entry in node) {
-        _collectPlaylistVideos(entry, out);
+        _collectPlaylistVideos(entry, out, seenIds);
       }
     }
   }

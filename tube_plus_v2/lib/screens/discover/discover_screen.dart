@@ -2,11 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
+import 'package:tube_plus_v2/providers/backend_playlist_download_provider.dart';
 import 'package:tube_plus_v2/providers/download_queue_provider.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/add_to_playlist_dialog.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/play_url_dialog.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/youtube_result_card.dart';
+import 'package:tube_plus_v2/widgets/backend_playlist_download_card.dart';
 import 'package:tube_plus_v2/widgets/download_queue_card.dart';
 
 class DiscoverScreen extends ConsumerStatefulWidget {
@@ -43,6 +45,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     final discover = ref.watch(discoverProvider);
     final offline = ref.watch(offlineProvider);
     final dlQueue = ref.watch(downloadQueueProvider);
+    final backendPlaylistDl = ref.watch(backendPlaylistDownloadProvider);
     final player = ref.watch(playerProvider);
     final preset = player.dataSaverPreset;
     final colorScheme = Theme.of(context).colorScheme;
@@ -83,6 +86,11 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     onPlayUrl: (url) {
                       ref.read(discoverProvider.notifier).playUrl(url);
                       context.go('/player');
+                    },
+                    onDownloadPlaylist: (url) {
+                      ref
+                          .read(backendPlaylistDownloadProvider.notifier)
+                          .startPlaylistDownload(url);
                     },
                   ),
                   style: FilledButton.styleFrom(
@@ -350,6 +358,13 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               ),
             ),
           ),
+        if (backendPlaylistDl.isVisible)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: BackendPlaylistDownloadCard(),
+            ),
+          ),
         if (dlQueue.isDownloading || dlQueue.queuedSongs.isNotEmpty)
           SliverToBoxAdapter(
             child: Padding(
@@ -431,7 +446,11 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                       ? (dlQueue.currentDownload?.progress ?? 0.0)
                       : 0.0,
                   onSaveOffline: item.isPlaylist
-                      ? null
+                      ? () => ref
+                          .read(backendPlaylistDownloadProvider.notifier)
+                          .startPlaylistDownload(
+                            'https://www.youtube.com/playlist?list=${item.id}',
+                          )
                       : () => ref
                           .read(downloadQueueProvider.notifier)
                           .enqueueSong(item),

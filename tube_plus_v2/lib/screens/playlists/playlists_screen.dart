@@ -1,12 +1,48 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
+import 'package:tube_plus_v2/providers/backend_playlist_download_provider.dart';
+import 'package:tube_plus_v2/providers/download_queue_provider.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
+import 'package:tube_plus_v2/widgets/backend_playlist_download_card.dart';
 import 'package:tube_plus_v2/widgets/category_picker.dart';
+import 'package:tube_plus_v2/widgets/download_queue_card.dart';
 import 'package:tube_plus_v2/widgets/reorder_proxy.dart';
 import 'package:tube_plus_v2/widgets/share_playlist_dialog.dart';
+
+void _downloadPlaylist(WidgetRef ref, UserPlaylist playlist) {
+  if (playlist.tracks.isEmpty) {
+    ref.read(snackBarNoticeProvider.notifier).show(
+          'Add tracks to "${playlist.name}" before downloading.',
+        );
+    return;
+  }
+  final isYouTubePlaylist = playlist.isYouTubeSource ||
+      (playlist.tracks.length == 1 && playlist.tracks.first.isPlaylist);
+  if (isYouTubePlaylist) {
+    ref.read(backendPlaylistDownloadProvider.notifier).startPlaylistDownload(
+          'https://www.youtube.com/playlist?list=${playlist.id}',
+        );
+    return;
+  }
+  final queue = ref.read(downloadQueueProvider.notifier);
+  final offlineIds = ref.read(offlineProvider).songs.map((s) => s.id).toSet();
+  var enqueued = 0;
+  for (final track in playlist.tracks) {
+    if (track.isPlaylist || offlineIds.contains(track.id)) continue;
+    unawaited(queue.enqueueSong(track));
+    enqueued++;
+  }
+  if (enqueued == 0) {
+    ref.read(snackBarNoticeProvider.notifier).show(
+          'All tracks in "${playlist.name}" are already offline.',
+        );
+  }
+}
 
 class PlaylistsScreen extends ConsumerStatefulWidget {
   const PlaylistsScreen({super.key});
@@ -67,6 +103,17 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
     final filtered = _selectedCategory == 'All'
         ? playlists
         : playlists.where((p) => p.category == _selectedCategory).toList();
+    final backendDownloadVisible = ref.watch(
+      backendPlaylistDownloadProvider.select((s) => s.isVisible),
+    );
+    final queueVisible = ref.watch(
+      downloadQueueProvider.select(
+        (s) =>
+            s.currentDownload != null ||
+            s.queuedSongs.isNotEmpty ||
+            s.completedOrFailedSongs.isNotEmpty,
+      ),
+    );
 
     return CustomScrollView(
       slivers: [
@@ -131,6 +178,16 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
             ),
           ),
         ),
+        if (backendDownloadVisible)
+          const SliverPadding(
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+            sliver: SliverToBoxAdapter(child: BackendPlaylistDownloadCard()),
+          ),
+        if (queueVisible)
+          const SliverPadding(
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+            sliver: SliverToBoxAdapter(child: DownloadQueueCard()),
+          ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 100),
           sliver: filtered.isEmpty
@@ -215,6 +272,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                             onDelete: () => ref
                                 .read(playlistsProvider.notifier)
                                 .deletePlaylist(pl.id),
+                            onDownload: () => _downloadPlaylist(ref, pl),
                           ),
                         ),
                       );
@@ -244,6 +302,7 @@ class _PlaylistCard extends StatelessWidget {
     required this.onPlay,
     required this.onShare,
     required this.onDelete,
+    required this.onDownload,
   });
 
   final int index;
@@ -254,6 +313,7 @@ class _PlaylistCard extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onShare;
   final VoidCallback onDelete;
+  final VoidCallback onDownload;
 
   String _effectiveThumb(YouTubeItem item) {
     final raw = item.thumbnailUrl.trim();
@@ -431,7 +491,21 @@ class _PlaylistCard extends StatelessWidget {
                                 color: colorScheme.error,
                               ),
                             ),
-                            const SizedBox(width: 40, height: 40),
+                            IconButton(
+                              onPressed: onDownload,
+                              tooltip: 'Download Playlist',
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                minWidth: 40,
+                                minHeight: 40,
+                              ),
+                              icon: Icon(
+                                Icons.download_for_offline_outlined,
+                                size: 20,
+                                color: colorScheme.secondary,
+                              ),
+                            ),
                           ],
                         ),
                       ],
@@ -487,6 +561,17 @@ class _PlaylistDetailView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final backendDownloadVisible = ref.watch(
+      backendPlaylistDownloadProvider.select((s) => s.isVisible),
+    );
+    final queueVisible = ref.watch(
+      downloadQueueProvider.select(
+        (s) =>
+            s.currentDownload != null ||
+            s.queuedSongs.isNotEmpty ||
+            s.completedOrFailedSongs.isNotEmpty,
+      ),
+    );
 
     return CustomScrollView(
       slivers: [
@@ -573,25 +658,65 @@ class _PlaylistDetailView extends ConsumerWidget {
           Text(playlist.description, style: textTheme.bodySmall),
           const SizedBox(height: 10),
         ],
-        FilledButton.icon(
-          onPressed: playlist.tracks.isEmpty
-              ? null
-              : () {
-                  ref.read(playerProvider.notifier).playQueue(
-                        playlist.tracks,
-                        playlistTitle: playlist.name,
-                      );
-                  context.go('/player');
-                },
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(double.infinity, 48),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: playlist.tracks.isEmpty
+                    ? null
+                    : () {
+                        ref.read(playerProvider.notifier).playQueue(
+                              playlist.tracks,
+                              playlistTitle: playlist.name,
+                            );
+                        context.go('/player');
+                      },
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text(
+                  'Play All',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
-          ),
-          icon: const Icon(Icons.play_arrow_rounded),
-          label: const Text('Play All'),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: playlist.tracks.isEmpty
+                    ? null
+                    : () => _downloadPlaylist(ref, playlist),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                icon: const Icon(Icons.download_for_offline_outlined),
+                label: const Text(
+                  'Download',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
         ),
+        if (backendDownloadVisible) ...[
+          const SizedBox(height: 12),
+          const BackendPlaylistDownloadCard(),
+        ],
+        if (queueVisible) ...[
+          const SizedBox(height: 12),
+          const DownloadQueueCard(),
+        ],
         const SizedBox(height: 16),
         if (playlist.tracks.isEmpty)
           Container(
