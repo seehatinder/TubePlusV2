@@ -10,6 +10,10 @@ class YouTubeResultCard extends StatelessWidget {
     required this.isAudioOnly,
     required this.onPlay,
     required this.onSecondaryAction,
+    this.onSaveOffline,
+    this.isSavedOffline = false,
+    this.isDownloading = false,
+    this.downloadProgress = 0.0,
   });
 
   final YouTubeItem item;
@@ -17,6 +21,10 @@ class YouTubeResultCard extends StatelessWidget {
   final bool isAudioOnly;
   final VoidCallback onPlay;
   final VoidCallback onSecondaryAction;
+  final VoidCallback? onSaveOffline;
+  final bool isSavedOffline;
+  final bool isDownloading;
+  final double downloadProgress;
 
   String _formatDate(DateTime date) {
     const months = [
@@ -156,11 +164,38 @@ class YouTubeResultCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.titleMedium,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleMedium,
+                            ),
+                          ),
+                          if (isDownloading) ...[
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                value: downloadProgress > 0
+                                    ? downloadProgress
+                                    : null,
+                                strokeWidth: 2.2,
+                                color: colorScheme.secondary,
+                              ),
+                            ),
+                          ] else if (isSavedOffline) ...[
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.offline_pin_rounded,
+                              size: 20,
+                              color: colorScheme.secondary,
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 8),
                       Row(
@@ -234,6 +269,51 @@ class YouTubeResultCard extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (!item.isPlaylist && onSaveOffline != null) ...[
+                            const SizedBox(width: 8),
+                            IconButton.outlined(
+                              onPressed: isDownloading ? null : onSaveOffline,
+                              tooltip: isDownloading
+                                  ? 'Downloading Offline…'
+                                  : isSavedOffline
+                                      ? 'Saved Offline'
+                                      : 'Save Offline',
+                              constraints: const BoxConstraints(
+                                minWidth: 48,
+                                minHeight: 48,
+                              ),
+                              style: IconButton.styleFrom(
+                                side: BorderSide(
+                                  color: (isSavedOffline || isDownloading)
+                                      ? colorScheme.secondary
+                                      : colorScheme.outline,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: isDownloading
+                                  ? SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        value: downloadProgress > 0
+                                            ? downloadProgress
+                                            : null,
+                                        strokeWidth: 2.2,
+                                        color: colorScheme.secondary,
+                                      ),
+                                    )
+                                  : Icon(
+                                      isSavedOffline
+                                          ? Icons.offline_pin_rounded
+                                          : Icons.download_for_offline_outlined,
+                                      color: isSavedOffline
+                                          ? colorScheme.secondary
+                                          : null,
+                                    ),
+                            ),
+                          ],
                         ],
                       ),
                     ],

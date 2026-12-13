@@ -49,6 +49,7 @@ dependencies:
   audio_service: ^0.18.19
   http: ^1.7.0
   xml: ^6.6.1
+  path_provider: ^2.1.6
 dev_dependencies:
   flutter_test:
     sdk: flutter

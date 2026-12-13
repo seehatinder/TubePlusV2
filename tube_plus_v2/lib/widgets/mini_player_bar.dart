@@ -14,8 +14,15 @@ class MiniPlayerBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final player = ref.watch(playerProvider);
+    final offline = ref.watch(offlineProvider);
     final track = player.currentTrack;
     if (track == null) return const SizedBox.shrink();
+
+    final isDownloading = offline.activeDownload?.trackId == track.id;
+    final isSavedOffline =
+        track.isOffline || offline.songs.any((s) => s.id == track.id);
+    final downloadProgress =
+        isDownloading ? (offline.activeDownload?.progress ?? 0.0) : 0.0;
 
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -57,11 +64,38 @@ class MiniPlayerBar extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleSmall,
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.titleSmall,
+                                  ),
+                                ),
+                                if (isDownloading) ...[
+                                  const SizedBox(width: 6),
+                                  SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      value: downloadProgress > 0
+                                          ? downloadProgress
+                                          : null,
+                                      strokeWidth: 2,
+                                      color: colorScheme.secondary,
+                                    ),
+                                  ),
+                                ] else if (isSavedOffline) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    Icons.offline_pin_rounded,
+                                    size: 16,
+                                    color: colorScheme.secondary,
+                                  ),
+                                ],
+                              ],
                             ),
                             const SizedBox(height: 2),
                             Row(

@@ -13,6 +13,7 @@ class PlayerScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final player = ref.watch(playerProvider);
+    final offline = ref.watch(offlineProvider);
     final usage = ref.watch(usageProvider);
     final track = player.currentTrack;
     final colorScheme = Theme.of(context).colorScheme;
@@ -32,6 +33,13 @@ class PlayerScreen extends ConsumerWidget {
       (s) => s.baseUrl == player.streamProxyUrl.trim(),
       orElse: () => StreamServerPreset.render,
     );
+
+    final isTrackDownloading =
+        offline.activeDownload?.trackId == track.id;
+    final isTrackSavedOffline =
+        track.isOffline || offline.songs.any((s) => s.id == track.id);
+    final trackDownloadProgress =
+        isTrackDownloading ? (offline.activeDownload?.progress ?? 0.0) : 0.0;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
@@ -80,7 +88,39 @@ class PlayerScreen extends ConsumerWidget {
                 ],
               ),
             ),
-            if (!track.isOffline)
+            if (!track.isOffline) ...[
+              IconButton(
+                onPressed: isTrackDownloading
+                    ? null
+                    : () =>
+                        ref.read(offlineProvider.notifier).downloadTrack(track),
+                tooltip: isTrackDownloading
+                    ? 'Downloading Offline…'
+                    : isTrackSavedOffline
+                        ? 'Saved Offline'
+                        : 'Save Offline',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: isTrackDownloading
+                    ? SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          value: trackDownloadProgress > 0
+                              ? trackDownloadProgress
+                              : null,
+                          strokeWidth: 2.2,
+                          color: colorScheme.secondary,
+                        ),
+                      )
+                    : Icon(
+                        isTrackSavedOffline
+                            ? Icons.offline_pin_rounded
+                            : Icons.download_for_offline_outlined,
+                        color: isTrackSavedOffline
+                            ? colorScheme.secondary
+                            : null,
+                      ),
+              ),
               IconButton(
                 onPressed: () => _showSaveQueueDialog(
                   context,
@@ -91,6 +131,7 @@ class PlayerScreen extends ConsumerWidget {
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: const Icon(Icons.playlist_add_rounded),
               ),
+            ],
             if (!player.notificationPermissionGranted) ...[
               const SizedBox(width: 4),
               FilledButton.tonal(
@@ -168,6 +209,9 @@ class PlayerScreen extends ConsumerWidget {
           serverLabel: (track.isOffline || track.isDirectUrl)
               ? null
               : activeServer.label,
+          isDownloading: isTrackDownloading,
+          downloadProgress: trackDownloadProgress,
+          isSavedOffline: isTrackSavedOffline,
         ),
         const SizedBox(height: 14),
 
@@ -182,11 +226,38 @@ class PlayerScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                track.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.titleMedium,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      track.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleMedium,
+                    ),
+                  ),
+                  if (isTrackDownloading) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        value: trackDownloadProgress > 0
+                            ? trackDownloadProgress
+                            : null,
+                        strokeWidth: 2.2,
+                        color: colorScheme.secondary,
+                      ),
+                    ),
+                  ] else if (isTrackSavedOffline) ...[
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.offline_pin_rounded,
+                      size: 20,
+                      color: colorScheme.secondary,
+                    ),
+                  ],
+                ],
               ),
               const SizedBox(height: 4),
               Text(
@@ -552,6 +623,9 @@ class _AudioStudioStageCard extends StatefulWidget {
     required this.sessionBytesLabel,
     required this.preset,
     this.serverLabel,
+    this.isDownloading = false,
+    this.downloadProgress = 0.0,
+    this.isSavedOffline = false,
   });
 
   final YouTubeItem track;
@@ -561,6 +635,9 @@ class _AudioStudioStageCard extends StatefulWidget {
   final String sessionBytesLabel;
   final DataSaverPreset preset;
   final String? serverLabel;
+  final bool isDownloading;
+  final double downloadProgress;
+  final bool isSavedOffline;
 
   @override
   State<_AudioStudioStageCard> createState() => _AudioStudioStageCardState();
@@ -613,9 +690,11 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  widget.track.isOffline
-                      ? 'Offline Audio · 0 Data'
-                      : widget.preset.title,
+                  widget.isDownloading
+                      ? 'Saving Offline · ${(widget.downloadProgress * 100).round()}%'
+                      : widget.isSavedOffline
+                          ? 'Offline Audio · 0 Data'
+                          : widget.preset.title,
                   style: textTheme.labelSmall?.copyWith(
                     color: colorScheme.secondary,
                   ),
@@ -648,28 +727,57 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
             AnimatedBuilder(
               animation: _pulseController,
               builder: (context, _) {
-                final scale = widget.isPlaying
+                final scale = (widget.isPlaying || widget.isDownloading)
                     ? 0.94 + (_pulseController.value * 0.12)
                     : 1.0;
                 return Transform.scale(
                   scale: scale,
-                  child: Container(
-                    width: 112,
-                    height: 112,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: [
-                          colorScheme.primary.withValues(alpha: 0.25),
-                          colorScheme.secondary.withValues(alpha: 0.25),
-                        ],
-                      ),
-                      border: Border.all(color: colorScheme.secondary),
-                    ),
-                    child: Icon(
-                      Icons.graphic_eq_rounded,
-                      size: 48,
-                      color: colorScheme.secondary,
+                  child: SizedBox(
+                    width: 118,
+                    height: 118,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Container(
+                          width: 112,
+                          height: 112,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: [
+                                colorScheme.primary.withValues(alpha: 0.25),
+                                colorScheme.secondary.withValues(alpha: 0.25),
+                              ],
+                            ),
+                            border: Border.all(
+                              color: widget.isDownloading
+                                  ? Colors.transparent
+                                  : colorScheme.secondary,
+                              width: widget.isSavedOffline ? 2.5 : 1.0,
+                            ),
+                          ),
+                          child: Icon(
+                            widget.isSavedOffline && !widget.isPlaying
+                                ? Icons.offline_pin_rounded
+                                : Icons.graphic_eq_rounded,
+                            size: 48,
+                            color: colorScheme.secondary,
+                          ),
+                        ),
+                        if (widget.isDownloading)
+                          SizedBox(
+                            width: 116,
+                            height: 116,
+                            child: CircularProgressIndicator(
+                              value: widget.downloadProgress > 0
+                                  ? widget.downloadProgress
+                                  : null,
+                              strokeWidth: 4,
+                              color: colorScheme.secondary,
+                              backgroundColor: colorScheme.outlineVariant,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 );

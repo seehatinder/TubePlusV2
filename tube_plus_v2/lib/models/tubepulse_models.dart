@@ -384,11 +384,13 @@ class UsageSession {
 
 class AutoSaveProgress {
   const AutoSaveProgress({
+    this.trackId,
     required this.title,
     required this.mbDownloaded,
     required this.progress,
   });
 
+  final String? trackId;
   final String title;
   final double mbDownloaded;
   final double progress;

@@ -39,6 +39,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   @override
   Widget build(BuildContext context) {
     final discover = ref.watch(discoverProvider);
+    final offline = ref.watch(offlineProvider);
     final player = ref.watch(playerProvider);
     final preset = player.dataSaverPreset;
     final colorScheme = Theme.of(context).colorScheme;
@@ -405,10 +406,22 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               separatorBuilder: (_, _) => const SizedBox(height: 14),
               itemBuilder: (context, index) {
                 final item = discover.results[index];
+                final activeDownload = offline.activeDownload;
+                final isDownloading =
+                    activeDownload?.trackId == item.id;
                 return YouTubeResultCard(
                   item: item,
                   skipThumbnails: player.skipThumbnails,
                   isAudioOnly: true,
+                  isSavedOffline: offline.songs.any((s) => s.id == item.id),
+                  isDownloading: isDownloading,
+                  downloadProgress:
+                      isDownloading ? (activeDownload?.progress ?? 0.0) : 0.0,
+                  onSaveOffline: item.isPlaylist
+                      ? null
+                      : () => ref
+                          .read(offlineProvider.notifier)
+                          .downloadTrack(item),
                   onPlay: () {
                     ref.read(playerProvider.notifier).playItem(item);
                     context.go('/player');

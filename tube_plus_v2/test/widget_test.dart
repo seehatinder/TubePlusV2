@@ -11,6 +11,7 @@ import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/player/player_screen.dart';
 import 'package:tube_plus_v2/screens/usage/usage_screen.dart';
 import 'package:tube_plus_v2/services/audio_playback_service.dart';
+import 'package:tube_plus_v2/services/offline_download_service.dart';
 import 'package:tube_plus_v2/services/traffic_meter_service.dart';
 import 'package:tube_plus_v2/services/youtube_search_service.dart';
 import 'package:tube_plus_v2/services/youtube_stream_resolver.dart';
@@ -113,6 +114,24 @@ class _FakeTrafficMeterService extends TrafficMeterService {
   Future<TrafficDelta?> sampleDelta() async => null;
 }
 
+class _FakeOfflineDownloadService extends OfflineDownloadService {
+  @override
+  Future<YouTubeItem> downloadTrack(
+    YouTubeItem item, {
+    required DataSaverPreset preset,
+    required String streamProxyBaseUrl,
+    required void Function(double progress, double mbDownloaded) onProgress,
+  }) async {
+    onProgress(1.0, 1.2);
+    return item.copyWith(
+      isOffline: true,
+      isDirectUrl: true,
+      streamUrl: '/tmp/${item.id}.m4a',
+      fileSizeBytes: 1200000,
+    );
+  }
+}
+
 void main() {
   setUpAll(() {
     GoogleFonts.config.allowRuntimeFetching = false;
@@ -132,6 +151,9 @@ void main() {
           ),
           trafficMeterServiceProvider.overrideWithValue(
             _FakeTrafficMeterService(),
+          ),
+          offlineDownloadServiceProvider.overrideWithValue(
+            _FakeOfflineDownloadService(),
           ),
         ],
         child: const TubePulseApp(),
@@ -181,7 +203,7 @@ void main() {
     expect(find.text('QUEUE (1 TRACKS)'), findsOneWidget);
 
     // Navigate to Offline tab
-    await tester.tap(find.text('Offline'));
+    await tester.tap(find.text('Offline').first);
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Offline Library'), findsOneWidget);
 
@@ -219,9 +241,9 @@ void main() {
     expect(find.text('Render'), findsWidgets);
 
     await tester.tap(find.text('Render').last);
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('Oracle (OCI)').last);
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Oracle (OCI)'), findsWidgets);
   });
 }
