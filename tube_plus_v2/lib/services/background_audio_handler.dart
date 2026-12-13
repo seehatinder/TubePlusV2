@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
@@ -6,26 +8,80 @@ import 'package:tube_plus_v2/models/tubepulse_models.dart';
 class TubePulseAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
   TubePulseAudioHandler(this._player) {
-    _player.playbackEventStream.map(_transformEvent).pipe(playbackState);
+    _eventSub = _player.playbackEventStream.listen((event) {
+      if (!_externalMode) {
+        playbackState.add(_transformEvent(event));
+      }
+    });
   }
 
   final AudioPlayer _player;
+  StreamSubscription<PlaybackEvent>? _eventSub;
+
+  Future<void> Function()? onSkipNext;
+  Future<void> Function()? onSkipPrevious;
+  Future<void> Function()? onExternalPlay;
+  Future<void> Function()? onExternalPause;
+  Future<void> Function(Duration position)? onExternalSeek;
+  bool _externalMode = false;
 
   List<MediaItem> _offlineItems = const [];
   List<UserPlaylist> _offlinePlaylists = const [];
   List<UserPlaylist> _savedPlaylists = const [];
+
+  void setCurrentTrack(YouTubeItem item) {
+    final media = toMediaItem(item);
+    mediaItem.add(media);
+  }
+
+  void setExternalMode(bool enabled) {
+    _externalMode = enabled;
+  }
+
+  void setExternalPlaybackState({
+    required bool playing,
+    required bool buffering,
+    Duration position = Duration.zero,
+  }) {
+    _externalMode = true;
+    playbackState.add(
+      PlaybackState(
+        controls: [
+          MediaControl.skipToPrevious,
+          if (playing) MediaControl.pause else MediaControl.play,
+          MediaControl.skipToNext,
+          MediaControl.stop,
+        ],
+        systemActions: const {
+          MediaAction.seek,
+          MediaAction.seekForward,
+          MediaAction.seekBackward,
+        },
+        androidCompactActionIndices: const [0, 1, 2],
+        processingState: buffering
+            ? AudioProcessingState.buffering
+            : AudioProcessingState.ready,
+        playing: playing,
+        updatePosition: position,
+      ),
+    );
+  }
+
+  void updateQueueItems(List<YouTubeItem> items) {
+    queue.add(items.map(toMediaItem).toList());
+  }
 
   void updateMediaTree({
     required List<YouTubeItem> offlineTracks,
     required List<UserPlaylist> offlinePlaylists,
     required List<UserPlaylist> savedPlaylists,
   }) {
-    _offlineItems = offlineTracks.map(_toMediaItem).toList();
+    _offlineItems = offlineTracks.map(toMediaItem).toList();
     _offlinePlaylists = offlinePlaylists;
     _savedPlaylists = savedPlaylists;
   }
 
-  static MediaItem _toMediaItem(YouTubeItem item) => MediaItem(
+  static MediaItem toMediaItem(YouTubeItem item) => MediaItem(
         id: item.id,
         title: item.title,
         artist: item.channel,
@@ -85,16 +141,44 @@ class TubePulseAudioHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() =>
+      _externalMode && onExternalPlay != null ? onExternalPlay!() : _player.play();
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() =>
+      _externalMode && onExternalPause != null ? onExternalPause!() : _player.pause();
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) =>
+      _externalMode && onExternalSeek != null
+          ? onExternalSeek!(position)
+          : _player.seek(position);
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> skipToNext() async {
+    if (onSkipNext != null) {
+      await onSkipNext!();
+    }
+  }
+
+  @override
+  Future<void> skipToPrevious() async {
+    if (onSkipPrevious != null) {
+      await onSkipPrevious!();
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    _externalMode = false;
+    await _player.stop();
+  }
+
+  @override
+  Future<void> onTaskRemoved() async {
+    await _eventSub?.cancel();
+    await stop();
+  }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
     return PlaybackState(

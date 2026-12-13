@@ -44,7 +44,7 @@ class _PlayUrlDialogState extends State<PlayUrlDialog> {
     final textTheme = Theme.of(context).textTheme;
 
     return AlertDialog(
-      title: const Text('Play Audio or Video Link'),
+      title: const Text('Play Audio or Stream Link'),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: Column(
@@ -52,7 +52,7 @@ class _PlayUrlDialogState extends State<PlayUrlDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Supports YouTube video & playlist links, direct audio URLs '
+              'Supports YouTube track/playlist links, direct audio URLs '
               '(.mp3, .m4a, .ogg, .wav, .aac, .flac, .opus), podcast RSS feeds, '
               'and .m3u / .m3u8 playlists. Direct audio & feeds auto-save to Offline.',
               style: textTheme.bodySmall?.copyWith(

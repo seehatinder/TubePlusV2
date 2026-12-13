@@ -15,6 +15,7 @@ class LocalStorageService {
   static const _kProfile = 'tp_profile';
   static const _kUsageSessions = 'tp_usage_sessions';
   static const _kRecentQueries = 'tp_recent_queries';
+  static const _kStreamProxyUrl = 'tp_stream_proxy_url';
 
   Future<ThemeMode> loadThemeMode() async {
     final prefs = await SharedPreferences.getInstance();
@@ -135,5 +136,17 @@ class LocalStorageService {
   Future<void> saveRecentQueries(List<String> queries) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_kRecentQueries, queries);
+  }
+
+  static const defaultStreamProxyUrl = 'https://tubepulsev2be.onrender.com';
+
+  Future<String> loadStreamProxyUrl() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_kStreamProxyUrl) ?? defaultStreamProxyUrl;
+  }
+
+  Future<void> saveStreamProxyUrl(String url) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kStreamProxyUrl, url);
   }
 }

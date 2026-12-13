@@ -74,6 +74,7 @@ class _FakeAudioPlaybackService implements AudioPlaybackService {
   Future<ResolvedMediaStream?> playItem(
     YouTubeItem item, {
     required DataSaverPreset preset,
+    String streamProxyBaseUrl = '',
   }) async {
     _playingController.add(true);
     return null;
@@ -160,18 +161,15 @@ void main() {
     expect(find.text('RECENT SEARCHES'), findsOneWidget);
     expect(find.textContaining('1 RESULTS'), findsOneWidget);
 
-    // Play the first track and verify MiniPlayerBar appears
+    // Play the first track and verify navigation straight to Player screen
     final playAudioBtn = find.text('Play Audio').first;
     await tester.ensureVisible(playAudioBtn);
     await tester.pumpAndSettle();
     await tester.tap(playAudioBtn);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('AUDIO SAVER · Track 1/1'), findsOneWidget);
-
-    // Navigate to Player tab
-    await tester.tap(find.text('Player'));
     await tester.pump(const Duration(milliseconds: 250));
+
     expect(find.textContaining('NO VIDEO RENDERED'), findsOneWidget);
+    expect(find.textContaining('Server: Render'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('QUEUE (1 TRACKS)'),
       250,
@@ -206,5 +204,24 @@ void main() {
     );
     expect(find.text('CURRENT LIVE SESSION'), findsOneWidget);
     expect(find.text('0 B'), findsNothing);
+
+    await tester.scrollUntilVisible(
+      find.text('AUDIO STREAM SERVER'),
+      250,
+      scrollable: find
+          .descendant(
+            of: find.byType(UsageScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.text('AUDIO STREAM SERVER'), findsOneWidget);
+    expect(find.text('Render'), findsWidgets);
+
+    await tester.tap(find.text('Render').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Oracle (OCI)').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Oracle (OCI)'), findsWidgets);
   });
 }

@@ -23,14 +23,8 @@ class MiniPlayerBar extends ConsumerWidget {
     final totalTracks = player.queue.length;
 
     final isOffline = track.isOffline;
-    final isAudioSaver = !isOffline && player.dataSaverPreset.isAudioOnly;
-    final useTeal = isOffline || isAudioSaver;
 
-    final statusPrefix = isOffline
-        ? 'OFFLINE · 0 DATA · '
-        : isAudioSaver
-            ? 'AUDIO SAVER · '
-            : '';
+    final statusPrefix = isOffline ? 'OFFLINE · 0 DATA · ' : 'AUDIO SAVER · ';
     final statusText =
         '${statusPrefix}Track $trackNumber/$totalTracks · ${track.channel}';
 
@@ -79,7 +73,7 @@ class MiniPlayerBar extends ConsumerWidget {
                                     color: colorScheme.secondary,
                                   ),
                                   const SizedBox(width: 4),
-                                ] else if (isAudioSaver) ...[
+                                ] else ...[
                                   Icon(
                                     Icons.headphones_rounded,
                                     size: 13,
@@ -93,9 +87,7 @@ class MiniPlayerBar extends ConsumerWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: textTheme.labelSmall?.copyWith(
-                                      color: useTeal
-                                          ? colorScheme.secondary
-                                          : colorScheme.onSurfaceVariant,
+                                      color: colorScheme.secondary,
                                       letterSpacing: 0.2,
                                     ),
                                   ),

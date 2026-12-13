@@ -15,21 +15,12 @@ enum DataSaverPreset {
     title: 'Max Audio Saver',
     description: '144p audio stream · lowest mobile data',
     headerSubtitle: 'MAX DATA SAVER · 144P AUDIO',
-    isAudioOnly: true,
   ),
   audioOnly(
     shortLabel: 'Audio Only',
     title: 'Audio Only',
-    description: 'Audio-only stream · zero video frames',
+    description: 'High-clarity audio stream · zero video',
     headerSubtitle: 'AUDIO ONLY · ZERO VIDEO',
-    isAudioOnly: true,
-  ),
-  standardVideo(
-    shortLabel: 'Video',
-    title: 'Standard Video',
-    description: 'Standard video & audio playback',
-    headerSubtitle: 'SEARCH · PLAY · PLAYLISTS',
-    isAudioOnly: false,
   );
 
   const DataSaverPreset({
@@ -37,14 +28,31 @@ enum DataSaverPreset {
     required this.title,
     required this.description,
     required this.headerSubtitle,
-    required this.isAudioOnly,
   });
 
   final String shortLabel;
   final String title;
   final String description;
   final String headerSubtitle;
-  final bool isAudioOnly;
+}
+
+enum StreamServerPreset {
+  oracleOci(
+    label: 'Oracle (OCI)',
+    baseUrl: 'http://147.5.121.207:8000',
+  ),
+  render(
+    label: 'Render',
+    baseUrl: 'https://tubepulsev2be.onrender.com',
+  );
+
+  const StreamServerPreset({
+    required this.label,
+    required this.baseUrl,
+  });
+
+  final String label;
+  final String baseUrl;
 }
 
 enum DiscoverContentFilter {

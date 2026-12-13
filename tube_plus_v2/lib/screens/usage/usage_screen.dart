@@ -21,6 +21,11 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
     final player = ref.watch(playerProvider);
     final usage = ref.watch(usageProvider);
 
+    final selectedServer = StreamServerPreset.values.firstWhere(
+      (s) => s.baseUrl == player.streamProxyUrl.trim(),
+      orElse: () => StreamServerPreset.render,
+    );
+
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -347,6 +352,33 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
                 value: player.skipThumbnails,
                 onChanged: (v) =>
                     ref.read(playerProvider.notifier).setSkipThumbnails(v),
+              ),
+              const SizedBox(height: 12),
+              Text('AUDIO STREAM SERVER', style: textTheme.labelSmall),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<StreamServerPreset>(
+                initialValue: selectedServer,
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: colorScheme.surfaceContainerHigh,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: colorScheme.outlineVariant),
+                  ),
+                ),
+                items: [
+                  for (final server in StreamServerPreset.values)
+                    DropdownMenuItem<StreamServerPreset>(
+                      value: server,
+                      child: Text(server.label),
+                    ),
+                ],
+                onChanged: (server) {
+                  if (server == null) return;
+                  ref
+                      .read(playerProvider.notifier)
+                      .setStreamProxyUrl(server.baseUrl);
+                },
               ),
             ],
             ),

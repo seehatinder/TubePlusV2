@@ -4,11 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
-import 'package:tube_plus_v2/utils/app_logger.dart';
 import 'package:tube_plus_v2/widgets/category_picker.dart';
-import 'package:tube_plus_v2/widgets/youtube_iframe_player.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:video_player/video_player.dart';
 
 class PlayerScreen extends ConsumerWidget {
   const PlayerScreen({super.key});
@@ -30,8 +27,11 @@ class PlayerScreen extends ConsumerWidget {
       );
     }
 
-    final isAudioStage = track.isOffline || player.dataSaverPreset.isAudioOnly;
     final sessionBytesLabel = formatBytes(usage.liveTotalBytes);
+    final activeServer = StreamServerPreset.values.firstWhere(
+      (s) => s.baseUrl == player.streamProxyUrl.trim(),
+      orElse: () => StreamServerPreset.render,
+    );
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
@@ -65,9 +65,9 @@ class PlayerScreen extends ConsumerWidget {
                         child: Text(
                           track.isOffline
                               ? 'OFFLINE PLAYBACK · 0 DATA USED'
-                              : player.dataSaverPreset.isAudioOnly
-                                  ? 'SESSION $sessionBytesLabel · NO VIDEO RENDERED'
-                                  : 'SESSION $sessionBytesLabel · VIDEO ACTIVE',
+                              : track.isDirectUrl
+                                  ? 'SESSION $sessionBytesLabel · DIRECT AUDIO'
+                                  : 'SESSION $sessionBytesLabel · ${activeServer.label.toUpperCase()} · NO VIDEO RENDERED',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.labelSmall?.copyWith(
@@ -157,38 +157,18 @@ class PlayerScreen extends ConsumerWidget {
           const SizedBox(height: 14),
         ],
 
-        // Stage Area
-        if (isAudioStage)
-          _AudioStudioStageCard(
-            track: track,
-            isPlaying: player.isPlaying,
-            isBuffering: player.isBuffering,
-            skipThumbnails: player.skipThumbnails,
-            sessionBytesLabel: sessionBytesLabel,
-            preset: player.dataSaverPreset,
-          )
-        else if ((player.useYouTubeIframe || player.activeVideoUrl == null) &&
-            !track.isDirectUrl)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: AspectRatio(
-              aspectRatio: 16 / 9,
-              child: TubePulseYouTubeIframe(
-                videoId: player.iframeVideoId ?? track.id,
-                visibleVideo: true,
-              ),
-            ),
-          )
-        else
-          _VideoViewportCard(
-            track: track,
-            videoUrl: player.activeVideoUrl,
-            videoHeaders: player.activeVideoHeaders,
-            isPlaying: player.isPlaying,
-            position: player.position,
-            isBuffering: player.isBuffering,
-            skipThumbnails: player.skipThumbnails,
-          ),
+        // Audio Studio Stage Card
+        _AudioStudioStageCard(
+          track: track,
+          isPlaying: player.isPlaying,
+          isBuffering: player.isBuffering,
+          skipThumbnails: player.skipThumbnails,
+          sessionBytesLabel: sessionBytesLabel,
+          preset: player.dataSaverPreset,
+          serverLabel: (track.isOffline || track.isDirectUrl)
+              ? null
+              : activeServer.label,
+        ),
         const SizedBox(height: 14),
 
         // Track Info & Transport Controls Card
@@ -571,6 +551,7 @@ class _AudioStudioStageCard extends StatefulWidget {
     required this.skipThumbnails,
     required this.sessionBytesLabel,
     required this.preset,
+    this.serverLabel,
   });
 
   final YouTubeItem track;
@@ -579,6 +560,7 @@ class _AudioStudioStageCard extends StatefulWidget {
   final bool skipThumbnails;
   final String sessionBytesLabel;
   final DataSaverPreset preset;
+  final String? serverLabel;
 
   @override
   State<_AudioStudioStageCard> createState() => _AudioStudioStageCardState();
@@ -641,7 +623,9 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
               ),
               Text(
                 widget.isBuffering
-                    ? 'Buffering…'
+                    ? (widget.serverLabel != null
+                        ? 'Buffering from ${widget.serverLabel}…'
+                        : 'Buffering…')
                     : (widget.track.isOffline
                         ? '0 B'
                         : widget.sessionBytesLabel),
@@ -700,189 +684,14 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
           ),
           const SizedBox(height: 2),
           Text(
-            widget.track.channel,
+            widget.serverLabel != null
+                ? '${widget.track.channel} · Server: ${widget.serverLabel}'
+                : widget.track.channel,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: textTheme.bodySmall,
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _VideoViewportCard extends StatefulWidget {
-  const _VideoViewportCard({
-    required this.track,
-    required this.videoUrl,
-    required this.videoHeaders,
-    required this.isPlaying,
-    required this.position,
-    required this.isBuffering,
-    required this.skipThumbnails,
-  });
-
-  final YouTubeItem track;
-  final Uri? videoUrl;
-  final Map<String, String> videoHeaders;
-  final bool isPlaying;
-  final Duration position;
-  final bool isBuffering;
-  final bool skipThumbnails;
-
-  @override
-  State<_VideoViewportCard> createState() => _VideoViewportCardState();
-}
-
-class _VideoViewportCardState extends State<_VideoViewportCard> {
-  VideoPlayerController? _controller;
-  bool _initialized = false;
-  bool _initializing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _initController();
-  }
-
-  @override
-  void didUpdateWidget(covariant _VideoViewportCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.videoUrl != widget.videoUrl) {
-      _disposeController();
-      _initController();
-    } else if (_initialized && _controller != null) {
-      if (widget.isPlaying && !_controller!.value.isPlaying) {
-        _controller!.play();
-      } else if (!widget.isPlaying && _controller!.value.isPlaying) {
-        _controller!.pause();
-      }
-      final drift =
-          (_controller!.value.position - widget.position).inMilliseconds.abs();
-      if (drift > 1800 && widget.position > Duration.zero) {
-        _controller!.seekTo(widget.position);
-      }
-    }
-  }
-
-  Future<void> _initController() async {
-    final url = widget.videoUrl;
-    if (url == null) return;
-    setState(() {
-      _initializing = true;
-      _initialized = false;
-    });
-
-    final ctrl = VideoPlayerController.networkUrl(
-      url,
-      httpHeaders: widget.videoHeaders,
-    );
-    _controller = ctrl;
-    ctrl.addListener(() {
-      if (ctrl.value.hasError) {
-        AppLogger.error(
-          'VideoPlayer',
-          'Playback error for videoId=${widget.track.id}: ${ctrl.value.errorDescription}',
-        );
-      }
-    });
-    try {
-      await ctrl.initialize();
-      await ctrl.setVolume(0); // Audio is driven by just_audio for seamless background sync.
-      if (widget.position > Duration.zero) {
-        await ctrl.seekTo(widget.position);
-      }
-      if (widget.isPlaying) {
-        await ctrl.play();
-      }
-      if (mounted && _controller == ctrl) {
-        setState(() {
-          _initialized = true;
-          _initializing = false;
-        });
-      }
-    } catch (e, s) {
-      AppLogger.error(
-        'VideoPlayer',
-        'Failed to initialize video viewport for videoId=${widget.track.id}',
-        e,
-        s,
-      );
-      if (mounted && _controller == ctrl) {
-        setState(() => _initializing = false);
-      }
-    }
-  }
-
-  void _disposeController() {
-    _controller?.dispose();
-    _controller = null;
-    _initialized = false;
-    _initializing = false;
-  }
-
-  @override
-  void dispose() {
-    _disposeController();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final showBuffering = widget.isBuffering || _initializing;
-
-    return AspectRatio(
-      aspectRatio: 16 / 9,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Container(color: colorScheme.surfaceContainerHigh),
-            if (_initialized && _controller != null)
-              FittedBox(
-                fit: BoxFit.cover,
-                child: SizedBox(
-                  width: _controller!.value.size.width,
-                  height: _controller!.value.size.height,
-                  child: VideoPlayer(_controller!),
-                ),
-              )
-            else if (!widget.skipThumbnails &&
-                widget.track.thumbnailUrl.isNotEmpty)
-              CachedNetworkImage(
-                imageUrl: widget.track.thumbnailUrl,
-                fit: BoxFit.cover,
-              )
-            else
-              Center(
-                child: Icon(
-                  Icons.ondemand_video_rounded,
-                  size: 48,
-                  color: colorScheme.primary,
-                ),
-              ),
-            if (showBuffering)
-              Positioned(
-                top: 12,
-                right: 12,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'Buffering…',
-                    style: textTheme.labelSmall?.copyWith(color: Colors.white),
-                  ),
-                ),
-              ),
-          ],
-        ),
       ),
     );
   }

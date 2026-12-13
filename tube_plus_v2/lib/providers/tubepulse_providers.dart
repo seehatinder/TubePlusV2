@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/services/audio_playback_service.dart';
+import 'package:tube_plus_v2/services/background_audio_handler.dart';
 import 'package:tube_plus_v2/services/local_storage_service.dart';
 import 'package:tube_plus_v2/services/traffic_meter_service.dart';
 import 'package:tube_plus_v2/services/url_feed_resolver.dart';
@@ -39,12 +41,7 @@ class PlayerState {
     this.notificationPermissionGranted = false,
     this.errorMessage,
     this.activePlaylistTitle,
-    this.activeVideoUrl,
-    this.activeVideoHeaders = const {},
-    this.useYouTubeIframe = false,
-    this.iframeVideoId,
-    this.iframeSeekTarget,
-    this.iframeSeekNonce = 0,
+    this.streamProxyUrl = LocalStorageService.defaultStreamProxyUrl,
   });
 
   final List<YouTubeItem> queue;
@@ -61,12 +58,7 @@ class PlayerState {
   final bool notificationPermissionGranted;
   final String? errorMessage;
   final String? activePlaylistTitle;
-  final Uri? activeVideoUrl;
-  final Map<String, String> activeVideoHeaders;
-  final bool useYouTubeIframe;
-  final String? iframeVideoId;
-  final double? iframeSeekTarget;
-  final int iframeSeekNonce;
+  final String streamProxyUrl;
 
   YouTubeItem? get currentTrack =>
       queue.isNotEmpty && currentIndex >= 0 && currentIndex < queue.length
@@ -90,14 +82,7 @@ class PlayerState {
     bool clearError = false,
     String? activePlaylistTitle,
     bool clearPlaylistTitle = false,
-    Uri? activeVideoUrl,
-    bool clearVideo = false,
-    Map<String, String>? activeVideoHeaders,
-    bool? useYouTubeIframe,
-    String? iframeVideoId,
-    bool clearIframe = false,
-    double? iframeSeekTarget,
-    int? iframeSeekNonce,
+    String? streamProxyUrl,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -117,17 +102,7 @@ class PlayerState {
       activePlaylistTitle: clearPlaylistTitle
           ? null
           : (activePlaylistTitle ?? this.activePlaylistTitle),
-      activeVideoUrl:
-          clearVideo ? null : (activeVideoUrl ?? this.activeVideoUrl),
-      activeVideoHeaders: clearVideo
-          ? const {}
-          : (activeVideoHeaders ?? this.activeVideoHeaders),
-      useYouTubeIframe:
-          clearIframe ? false : (useYouTubeIframe ?? this.useYouTubeIframe),
-      iframeVideoId:
-          clearIframe ? null : (iframeVideoId ?? this.iframeVideoId),
-      iframeSeekTarget: iframeSeekTarget ?? this.iframeSeekTarget,
-      iframeSeekNonce: iframeSeekNonce ?? this.iframeSeekNonce,
+      streamProxyUrl: streamProxyUrl ?? this.streamProxyUrl,
     );
   }
 }
@@ -314,6 +289,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
   @override
   PlayerState build() {
     final service = ref.watch(audioPlaybackServiceProvider);
+    final handler = ref.watch(audioHandlerProvider);
+    if (handler != null) {
+      handler.onSkipNext = () => skipNext();
+      handler.onSkipPrevious = () => skipPrevious();
+    }
     _playingSub?.cancel();
     _bufferingSub?.cancel();
     _positionSub?.cancel();
@@ -369,9 +349,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final storage = ref.read(localStorageServiceProvider);
     final preset = await storage.loadDataSaverPreset();
     final skipThumbs = await storage.loadSkipThumbnails();
+    final streamProxy = await storage.loadStreamProxyUrl();
     state = state.copyWith(
       dataSaverPreset: preset,
       skipThumbnails: skipThumbs,
+      streamProxyUrl: streamProxy,
     );
   }
 
@@ -453,30 +435,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> _startTrack(YouTubeItem track) async {
-    ref.read(usageProvider.notifier).recordTrackPlayed(
-          isAudioOnly: track.isOffline || state.dataSaverPreset.isAudioOnly,
-        );
-    state = state.copyWith(clearVideo: true, clearIframe: true, clearError: true);
+    ref.read(usageProvider.notifier).recordTrackPlayed(isAudioOnly: true);
+    state = state.copyWith(clearError: true);
     try {
-      final resolved = await ref.read(audioPlaybackServiceProvider).playItem(
+      await ref.read(audioPlaybackServiceProvider).playItem(
             track,
             preset: state.dataSaverPreset,
+            streamProxyBaseUrl: state.streamProxyUrl,
           );
-      if (resolved != null) {
-        if (resolved.useIframeFallback || resolved.audioUrl == null) {
-          state = state.copyWith(
-            useYouTubeIframe: true,
-            iframeVideoId: resolved.videoId ?? track.id,
-            isPlaying: true,
-            isBuffering: true,
-          );
-        } else if (resolved.videoUrl != null) {
-          state = state.copyWith(
-            activeVideoUrl: resolved.videoUrl,
-            activeVideoHeaders: resolved.videoHeaders,
-          );
-        }
-      }
     } catch (e, s) {
       AppLogger.error(
         'PlayerNotifier',
@@ -484,20 +450,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
         e,
         s,
       );
-      if (!track.isDirectUrl && !track.isOffline) {
-        AppLogger.info(
-          'PlayerNotifier',
-          'Falling back to YouTube IFrame for "${track.title}" (${track.id})',
-        );
-        // Guaranteed fallback to YouTube IFrame player instead of failing with Source error.
-        state = state.copyWith(
-          useYouTubeIframe: true,
-          iframeVideoId: track.id,
-          isPlaying: true,
-          clearError: true,
-        );
-        return;
-      }
       state = state.copyWith(
         isPlaying: false,
         errorMessage: e.toString(),
@@ -506,50 +458,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
   }
 
-  void updateIframePlayback({
-    bool? isPlaying,
-    bool? isBuffering,
-    Duration? position,
-    Duration? duration,
-    bool completed = false,
-    String? errorMessage,
-  }) {
-    if (!state.useYouTubeIframe) return;
-    final pos = position ?? state.position;
-    final dur = duration ?? state.duration;
-    final progress = dur.inMilliseconds > 0
-        ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
-        : state.progress;
-    state = state.copyWith(
-      isPlaying: isPlaying ?? state.isPlaying,
-      isBuffering: isBuffering ?? state.isBuffering,
-      position: pos,
-      duration: dur,
-      progress: progress,
-      errorMessage: errorMessage,
-    );
-    if (errorMessage != null) {
-      ref.read(snackBarNoticeProvider.notifier).show(errorMessage);
-    }
-    if (completed) {
-      if (state.repeatMode == QueueRepeatMode.one && state.currentTrack != null) {
-        state = state.copyWith(
-          iframeSeekTarget: 0,
-          iframeSeekNonce: state.iframeSeekNonce + 1,
-          isPlaying: true,
-        );
-      } else {
-        skipNext();
-      }
-    }
-  }
-
   Future<void> togglePlayPause() async {
     if (state.queue.isEmpty) return;
-    if (state.useYouTubeIframe) {
-      state = state.copyWith(isPlaying: !state.isPlaying);
-      return;
-    }
     final service = ref.read(audioPlaybackServiceProvider);
     try {
       if (state.isPlaying) {
@@ -598,15 +508,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Future<void> seekRatio(double ratio) async {
     final clamped = ratio.clamp(0.0, 1.0);
     state = state.copyWith(progress: clamped);
-    if (state.useYouTubeIframe) {
-      if (state.duration.inSeconds > 0) {
-        state = state.copyWith(
-          iframeSeekTarget: state.duration.inSeconds * clamped,
-          iframeSeekNonce: state.iframeSeekNonce + 1,
-        );
-      }
-      return;
-    }
     await ref.read(audioPlaybackServiceProvider).seekRatio(clamped);
   }
 
@@ -631,25 +532,19 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> setDataSaverPreset(DataSaverPreset preset) async {
-    final track = state.currentTrack;
-    final switchingToIframeVideo = !preset.isAudioOnly &&
-        track != null &&
-        !track.isOffline &&
-        !track.isDirectUrl &&
-        state.activeVideoUrl == null &&
-        !state.useYouTubeIframe;
-
-    if (switchingToIframeVideo) {
-      await ref.read(audioPlaybackServiceProvider).pause();
-      state = state.copyWith(
-        dataSaverPreset: preset,
-        useYouTubeIframe: true,
-        iframeVideoId: track.id,
-      );
-    } else {
-      state = state.copyWith(dataSaverPreset: preset);
-    }
+    state = state.copyWith(dataSaverPreset: preset);
     await ref.read(localStorageServiceProvider).saveDataSaverPreset(preset);
+  }
+
+  Future<void> setStreamProxyUrl(String url) async {
+    final trimmed = url.trim();
+    state = state.copyWith(streamProxyUrl: trimmed);
+    await ref.read(localStorageServiceProvider).saveStreamProxyUrl(trimmed);
+    ref.read(snackBarNoticeProvider.notifier).show(
+          trimmed.isEmpty
+              ? 'Cleared Audio Stream Backend URL.'
+              : 'Saved Audio Stream Backend URL.',
+        );
   }
 
   Future<void> setSkipThumbnails(bool skip) async {
@@ -1030,7 +925,6 @@ class ProfileNotifier extends Notifier<UserProfile> {
 
 class UsageNotifier extends Notifier<UsageState> {
   Timer? _timer;
-  int _zeroTrafficPlayingStreak = 0;
   final DateTime _sessionStartedAt = DateTime.now();
   final String _liveSessionId =
       'sess-live-${DateTime.now().millisecondsSinceEpoch}';
@@ -1088,7 +982,6 @@ class UsageNotifier extends Notifier<UsageState> {
     final player = ref.read(playerProvider);
     final track = player.currentTrack;
     final isOfflinePlayback = track?.isOffline ?? false;
-    final isAudioOnly = isOfflinePlayback || player.dataSaverPreset.isAudioOnly;
 
     int deltaRx = 0;
     int deltaTx = 0;
@@ -1096,22 +989,17 @@ class UsageNotifier extends Notifier<UsageState> {
     if (!isOfflinePlayback) {
       final sampled = await ref.read(trafficMeterServiceProvider).sampleDelta();
       if (sampled != null && (sampled.rxBytes > 0 || sampled.txBytes > 0)) {
-        _zeroTrafficPlayingStreak = 0;
         deltaRx = sampled.rxBytes;
         deltaTx = sampled.txBytes;
       } else if (player.isPlaying && track != null) {
-        final shouldEstimate = sampled == null ||
-            (player.useYouTubeIframe && ++_zeroTrafficPlayingStreak >= 2);
+        final shouldEstimate = sampled == null;
         if (shouldEstimate) {
           deltaRx = switch (player.dataSaverPreset) {
             DataSaverPreset.maxAudioSaver => 6 * 1024,
             DataSaverPreset.audioOnly => 16 * 1024,
-            DataSaverPreset.standardVideo => 180 * 1024,
           };
           deltaTx = (deltaRx * 0.03).round();
         }
-      } else {
-        _zeroTrafficPlayingStreak = 0;
       }
     }
 
@@ -1123,13 +1011,11 @@ class UsageNotifier extends Notifier<UsageState> {
       liveElapsedSeconds: nextElapsed,
       liveRxBytes: nextRx,
       liveTxBytes: nextTx,
-      liveAudioOnlyBytes:
-          state.liveAudioOnlyBytes + (isAudioOnly ? totalDelta : 0),
-      liveVideoBytes: state.liveVideoBytes + (!isAudioOnly ? totalDelta : 0),
+      liveAudioOnlyBytes: state.liveAudioOnlyBytes + totalDelta,
     );
 
     if (nextElapsed % 30 == 0 && (nextRx + nextTx) > 0) {
-      _persistLiveSessionSnapshot(isAudioOnly: isAudioOnly);
+      _persistLiveSessionSnapshot(isAudioOnly: true);
     }
   }
 
@@ -1156,15 +1042,12 @@ class UsageNotifier extends Notifier<UsageState> {
     final player = ref.read(playerProvider);
     final track = player.currentTrack;
     if (track?.isOffline == true) return;
-    final isAudioOnly = player.dataSaverPreset.isAudioOnly;
     final total = rxBytes + txBytes;
 
     state = state.copyWith(
       liveRxBytes: state.liveRxBytes + rxBytes,
       liveTxBytes: state.liveTxBytes + txBytes,
-      liveAudioOnlyBytes:
-          state.liveAudioOnlyBytes + (isAudioOnly ? total : 0),
-      liveVideoBytes: state.liveVideoBytes + (!isAudioOnly ? total : 0),
+      liveAudioOnlyBytes: state.liveAudioOnlyBytes + total,
     );
   }
 
@@ -1319,8 +1202,17 @@ final trafficMeterServiceProvider = Provider<TrafficMeterService>(
   (ref) => TrafficMeterService(),
 );
 
+final sharedAudioPlayerProvider = Provider<AudioPlayer?>((ref) => null);
+
+final audioHandlerProvider = Provider<TubePulseAudioHandler?>((ref) => null);
+
 final audioPlaybackServiceProvider = Provider<AudioPlaybackService>((ref) {
-  final service = JustAudioPlaybackService();
+  final sharedPlayer = ref.watch(sharedAudioPlayerProvider);
+  final handler = ref.watch(audioHandlerProvider);
+  final service = JustAudioPlaybackService(
+    player: sharedPlayer,
+    audioHandler: handler,
+  );
   ref.onDispose(service.dispose);
   return service;
 });

@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/add_to_playlist_dialog.dart';
@@ -75,8 +76,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 FilledButton.tonalIcon(
                   onPressed: () => showPlayUrlDialog(
                     context,
-                    onPlayUrl: (url) =>
-                        ref.read(discoverProvider.notifier).playUrl(url),
+                    onPlayUrl: (url) {
+                      ref.read(discoverProvider.notifier).playUrl(url);
+                      context.go('/player');
+                    },
                   ),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(48, 48),
@@ -267,27 +270,20 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                       avatar: Icon(
                         Icons.data_saver_on_rounded,
                         size: 18,
-                        color: preset.isAudioOnly
-                            ? colorScheme.secondary
-                            : colorScheme.onSurfaceVariant,
+                        color: colorScheme.secondary,
                       ),
                       label: Text(
                         preset.shortLabel,
                         maxLines: 1,
                         softWrap: false,
-                        style: preset.isAudioOnly
-                            ? TextStyle(color: colorScheme.secondary)
-                            : null,
+                        style: TextStyle(color: colorScheme.secondary),
                       ),
-                      selected: preset.isAudioOnly,
+                      selected: true,
                       showCheckmark: false,
                       selectedColor: colorScheme.secondaryContainer,
-                      side: preset.isAudioOnly
-                          ? BorderSide(
-                              color:
-                                  colorScheme.secondary.withValues(alpha: 0.5),
-                            )
-                          : null,
+                      side: BorderSide(
+                        color: colorScheme.secondary.withValues(alpha: 0.5),
+                      ),
                       onSelected: (_) {},
                     ),
                   ),
@@ -412,9 +408,11 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 return YouTubeResultCard(
                   item: item,
                   skipThumbnails: player.skipThumbnails,
-                  isAudioOnly: preset.isAudioOnly,
-                  onPlay: () =>
-                      ref.read(playerProvider.notifier).playItem(item),
+                  isAudioOnly: true,
+                  onPlay: () {
+                    ref.read(playerProvider.notifier).playItem(item);
+                    context.go('/player');
+                  },
                   onSecondaryAction: () {
                     if (item.isPlaylist) {
                       ref

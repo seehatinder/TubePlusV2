@@ -1,12 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audio_session/audio_session.dart';
-import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
+import 'package:tube_plus_v2/services/background_audio_handler.dart';
 import 'package:tube_plus_v2/services/youtube_stream_resolver.dart';
 import 'package:tube_plus_v2/utils/app_logger.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 abstract interface class AudioPlaybackService {
   Stream<bool> get playingStream;
@@ -20,6 +21,7 @@ abstract interface class AudioPlaybackService {
   Future<ResolvedMediaStream?> playItem(
     YouTubeItem item, {
     required DataSaverPreset preset,
+    String streamProxyBaseUrl = '',
   });
   Future<void> pause();
   Future<void> resume();
@@ -32,11 +34,12 @@ abstract interface class AudioPlaybackService {
 class JustAudioPlaybackService implements AudioPlaybackService {
   JustAudioPlaybackService({
     AudioPlayer? player,
-    YoutubeExplode? yt,
+    this.audioHandler,
     YouTubeStreamResolver? resolver,
+    http.Client? httpClient,
   })  : _player = player ?? AudioPlayer(),
-        _yt = yt ?? YoutubeExplode(),
-        _resolver = resolver ?? YouTubeStreamResolver() {
+        _resolver = resolver ?? YouTubeStreamResolver(),
+        _http = httpClient ?? http.Client() {
     _initAudioSession();
     _playbackEventSub = _player.playbackEventStream.listen(
       (_) {},
@@ -71,8 +74,9 @@ class JustAudioPlaybackService implements AudioPlaybackService {
   }
 
   final AudioPlayer _player;
-  final YoutubeExplode _yt;
+  final TubePulseAudioHandler? audioHandler;
   final YouTubeStreamResolver _resolver;
+  final http.Client _http;
 
   final _playingController = StreamController<bool>.broadcast();
   final _bufferingController = StreamController<bool>.broadcast();
@@ -121,7 +125,10 @@ class JustAudioPlaybackService implements AudioPlaybackService {
   Future<ResolvedMediaStream?> playItem(
     YouTubeItem item, {
     required DataSaverPreset preset,
+    String streamProxyBaseUrl = '',
   }) async {
+    audioHandler?.setCurrentTrack(item);
+
     if (item.isOffline &&
         item.streamUrl != null &&
         !item.streamUrl!.startsWith('http')) {
@@ -136,34 +143,27 @@ class JustAudioPlaybackService implements AudioPlaybackService {
       if (!item.isOffline) {
         _rxBytesController.add(256 * 1024);
       }
+      AppLogger.info('JustAudio', 'Full stream URL: $uri');
       await _player.setAudioSource(AudioSource.uri(uri));
       await _player.play();
       return null;
     }
 
-    if (kIsWeb) {
-      await _player.pause();
-      return ResolvedMediaStream.iframeFallback(item.id);
-    }
-
     try {
-      final resolved = await _resolver.resolve(item.id, preset: preset);
-      if (resolved.useIframeFallback || resolved.audioUrl == null) {
-        AppLogger.info(
-          'JustAudio',
-          'Using YouTube IFrame playback for videoId=${item.id}',
-        );
-        await _player.pause();
-        return resolved;
-      }
-
-      AppLogger.info(
-        'JustAudio',
-        'Loading direct audio for videoId=${item.id} host=${resolved.audioUrl!.host}',
+      final resolved = await _resolver.resolve(
+        item.id,
+        preset: preset,
+        streamProxyBaseUrl: streamProxyBaseUrl,
       );
+
+      AppLogger.info('JustAudio', 'Full stream URL: ${resolved.audioUrl}');
+
+      if (streamProxyBaseUrl.trim().isNotEmpty) {
+        await _warmBackendStream(resolved.audioUrl);
+      }
       await _player.setAudioSource(
         AudioSource.uri(
-          resolved.audioUrl!,
+          resolved.audioUrl,
           headers: resolved.audioHeaders,
         ),
       );
@@ -176,6 +176,55 @@ class JustAudioPlaybackService implements AudioPlaybackService {
       AppLogger.error(
         'JustAudio',
         'Failed playing YouTube item videoId=${item.id} title="${item.title}"',
+        e,
+        s,
+      );
+      rethrow;
+    }
+  }
+
+  /// Wakes the backend (e.g. Render cold start) and pre-warms its yt-dlp cache
+  /// with a 45s timeout so ExoPlayer's 8s HTTP read timeout doesn't expire.
+  Future<void> _warmBackendStream(Uri streamUri) async {
+    final healthUri = streamUri.replace(path: '/health', queryParameters: {});
+    try {
+      final health =
+          await _http.get(healthUri).timeout(const Duration(seconds: 20));
+      if (health.statusCode < 200 || health.statusCode >= 300) {
+        throw StateError(
+          'Server ${streamUri.host} health check returned HTTP ${health.statusCode}.',
+        );
+      }
+    } catch (e, s) {
+      AppLogger.error(
+        'JustAudio',
+        'Backend unreachable at ${healthUri.origin}',
+        e,
+        s,
+      );
+      throw StateError(
+        'Server ${streamUri.host} is unreachable or timed out. Try switching servers at the top.',
+      );
+    }
+
+    try {
+      final req = http.Request('GET', streamUri)
+        ..headers['Range'] = 'bytes=0-1';
+      final res = await _http.send(req).timeout(const Duration(seconds: 45));
+      await res.stream.drain<void>().timeout(const Duration(seconds: 10));
+      AppLogger.info(
+        'JustAudio',
+        'Pre-warmed backend stream (${res.statusCode}) for ${streamUri.host}',
+      );
+      if (res.statusCode >= 400) {
+        throw StateError(
+          'Backend ${streamUri.host} returned HTTP ${res.statusCode} for stream.',
+        );
+      }
+    } catch (e, s) {
+      AppLogger.error(
+        'JustAudio',
+        'Backend stream pre-warm failed for ${streamUri.host}',
         e,
         s,
       );
@@ -203,18 +252,33 @@ class JustAudioPlaybackService implements AudioPlaybackService {
   @override
   Future<List<YouTubeItem>> fetchPlaylistTracks(String playlistId) async {
     try {
-      final videos = await _yt.playlists.getVideos(playlistId).take(15).toList();
-      return [
-        for (final video in videos)
-          YouTubeItem(
-            id: video.id.value,
-            title: video.title,
-            channel: video.author,
-            thumbnailUrl: video.thumbnails.highResUrl,
-            publishedAt: video.uploadDate ?? DateTime.now(),
-            durationLabel: video.duration?.toString().split('.').first ?? '',
-          ),
-      ];
+      final browseId =
+          playlistId.startsWith('VL') ? playlistId : 'VL$playlistId';
+      final response = await _http.post(
+        Uri.parse(
+          'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false',
+        ),
+        headers: const {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'context': {
+            'client': {
+              'clientName': 'WEB',
+              'clientVersion': '2.20250312.04.00',
+              'hl': 'en',
+              'gl': 'US',
+            },
+          },
+          'browseId': browseId,
+        }),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError('Playlist browse returned HTTP ${response.statusCode}');
+      }
+
+      final json = jsonDecode(response.body);
+      final items = <YouTubeItem>[];
+      _collectPlaylistVideos(json, items);
+      return items.take(25).toList();
     } catch (e, s) {
       AppLogger.error(
         'YouTubePlaylist',
@@ -223,6 +287,50 @@ class JustAudioPlaybackService implements AudioPlaybackService {
         s,
       );
       rethrow;
+    }
+  }
+
+  void _collectPlaylistVideos(dynamic node, List<YouTubeItem> out) {
+    if (out.length >= 25) return;
+    if (node is Map) {
+      final renderer = node['playlistVideoRenderer'];
+      if (renderer is Map) {
+        final id = renderer['videoId'] as String?;
+        final titleRuns = renderer['title']?['runs'] as List<dynamic>?;
+        final title = titleRuns
+                ?.whereType<Map>()
+                .map((r) => r['text']?.toString() ?? '')
+                .join() ??
+            '';
+        final channelRuns =
+            renderer['shortBylineText']?['runs'] as List<dynamic>?;
+        final channel = channelRuns
+                ?.whereType<Map>()
+                .map((r) => r['text']?.toString() ?? '')
+                .join() ??
+            'YouTube';
+        final dur = renderer['lengthText']?['simpleText'] as String? ?? '';
+        if (id != null && id.isNotEmpty && title.isNotEmpty) {
+          out.add(
+            YouTubeItem(
+              id: id,
+              title: title,
+              channel: channel,
+              thumbnailUrl: 'https://i.ytimg.com/vi/$id/hqdefault.jpg',
+              publishedAt: DateTime.now(),
+              durationLabel: dur,
+            ),
+          );
+        }
+        return;
+      }
+      for (final value in node.values) {
+        _collectPlaylistVideos(value, out);
+      }
+    } else if (node is List) {
+      for (final entry in node) {
+        _collectPlaylistVideos(entry, out);
+      }
     }
   }
 
@@ -241,6 +349,6 @@ class JustAudioPlaybackService implements AudioPlaybackService {
     _completedController.close();
     _player.dispose();
     _resolver.dispose();
-    _yt.close();
+    _http.close();
   }
 }
