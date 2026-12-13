@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
+import 'package:tube_plus_v2/providers/download_queue_provider.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/add_to_playlist_dialog.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/play_url_dialog.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/youtube_result_card.dart';
+import 'package:tube_plus_v2/widgets/download_queue_card.dart';
 
 class DiscoverScreen extends ConsumerStatefulWidget {
   const DiscoverScreen({super.key});
@@ -40,6 +42,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   Widget build(BuildContext context) {
     final discover = ref.watch(discoverProvider);
     final offline = ref.watch(offlineProvider);
+    final dlQueue = ref.watch(downloadQueueProvider);
     final player = ref.watch(playerProvider);
     final preset = player.dataSaverPreset;
     final colorScheme = Theme.of(context).colorScheme;
@@ -347,6 +350,15 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               ),
             ),
           ),
+        if (dlQueue.isDownloading || dlQueue.queuedSongs.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: DownloadQueueCard(
+                showActiveDownload: discover.autoSaveProgress == null,
+              ),
+            ),
+          ),
         if (discover.isLoading)
           SliverFillRemaining(
             hasScrollBody: false,
@@ -406,27 +418,28 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               separatorBuilder: (_, _) => const SizedBox(height: 14),
               itemBuilder: (context, index) {
                 final item = discover.results[index];
-                final activeDownload = offline.activeDownload;
-                final isDownloading =
-                    activeDownload?.trackId == item.id;
+                final isDownloading = dlQueue.isTrackActive(item.id);
+                final isQueued = dlQueue.isTrackQueued(item.id);
                 return YouTubeResultCard(
                   item: item,
                   skipThumbnails: player.skipThumbnails,
                   isAudioOnly: true,
                   isSavedOffline: offline.songs.any((s) => s.id == item.id),
                   isDownloading: isDownloading,
-                  downloadProgress:
-                      isDownloading ? (activeDownload?.progress ?? 0.0) : 0.0,
+                  isQueued: isQueued,
+                  downloadProgress: isDownloading
+                      ? (dlQueue.currentDownload?.progress ?? 0.0)
+                      : 0.0,
                   onSaveOffline: item.isPlaylist
                       ? null
                       : () => ref
-                          .read(offlineProvider.notifier)
-                          .downloadTrack(item),
+                          .read(downloadQueueProvider.notifier)
+                          .enqueueSong(item),
                   onCancelDownload: item.isPlaylist
                       ? null
                       : () => ref
-                          .read(offlineProvider.notifier)
-                          .cancelDownload(item.id),
+                          .read(downloadQueueProvider.notifier)
+                          .cancelOrRemove(item.id),
                   onDeleteOffline: item.isPlaylist
                       ? null
                       : () => ref

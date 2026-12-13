@@ -15,6 +15,7 @@ class YouTubeResultCard extends StatelessWidget {
     this.onDeleteOffline,
     this.isSavedOffline = false,
     this.isDownloading = false,
+    this.isQueued = false,
     this.downloadProgress = 0.0,
   });
 
@@ -28,6 +29,7 @@ class YouTubeResultCard extends StatelessWidget {
   final VoidCallback? onDeleteOffline;
   final bool isSavedOffline;
   final bool isDownloading;
+  final bool isQueued;
   final double downloadProgress;
 
   String _formatDate(DateTime date) {
@@ -331,11 +333,13 @@ class YouTubeResultCard extends StatelessWidget {
                               child: Tooltip(
                                 message: isDownloading
                                     ? 'Cancel Download'
-                                    : isSavedOffline
-                                        ? 'Delete Offline Song'
-                                        : 'Save Offline',
+                                    : isQueued
+                                        ? 'Queued · Tap to remove'
+                                        : isSavedOffline
+                                            ? 'Delete Offline Song'
+                                            : 'Save Offline',
                                 child: OutlinedButton(
-                                  onPressed: isDownloading
+                                  onPressed: (isDownloading || isQueued)
                                       ? onCancelDownload
                                       : isSavedOffline
                                           ? onDeleteOffline
@@ -344,13 +348,17 @@ class YouTubeResultCard extends StatelessWidget {
                                     minimumSize: const Size(0, 48),
                                     foregroundColor: isSavedOffline
                                         ? colorScheme.error
-                                        : colorScheme.secondary,
+                                        : isQueued
+                                            ? colorScheme.tertiary
+                                            : colorScheme.secondary,
                                     side: BorderSide(
                                       color: isDownloading
                                           ? colorScheme.secondary
-                                          : isSavedOffline
-                                              ? colorScheme.error
-                                              : colorScheme.outline,
+                                          : isQueued
+                                              ? colorScheme.tertiary
+                                              : isSavedOffline
+                                                  ? colorScheme.error
+                                                  : colorScheme.outline,
                                     ),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(12),
@@ -379,14 +387,18 @@ class YouTubeResultCard extends StatelessWidget {
                                           ),
                                         )
                                       : Icon(
-                                          isSavedOffline
-                                              ? Icons.delete_outline_rounded
-                                              : Icons
-                                                  .download_for_offline_outlined,
+                                          isQueued
+                                              ? Icons.schedule_rounded
+                                              : isSavedOffline
+                                                  ? Icons.delete_outline_rounded
+                                                  : Icons
+                                                      .download_for_offline_outlined,
                                           size: 22,
-                                          color: isSavedOffline
-                                              ? colorScheme.error
-                                              : colorScheme.secondary,
+                                          color: isQueued
+                                              ? colorScheme.tertiary
+                                              : isSavedOffline
+                                                  ? colorScheme.error
+                                                  : colorScheme.secondary,
                                         ),
                                 ),
                               ),

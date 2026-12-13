@@ -1,11 +1,16 @@
+import 'dart:async';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
+import 'package:tube_plus_v2/providers/download_queue_provider.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/add_to_playlist_dialog.dart';
+import 'package:tube_plus_v2/widgets/download_queue_card.dart';
 
 class OfflineScreen extends ConsumerStatefulWidget {
   const OfflineScreen({super.key});
@@ -15,6 +20,15 @@ class OfflineScreen extends ConsumerStatefulWidget {
 }
 
 class _OfflineScreenState extends ConsumerState<OfflineScreen> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _importAudioFiles() async {
     try {
       final files = await FilePicker.pickFiles(
@@ -60,8 +74,19 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
   @override
   Widget build(BuildContext context) {
     final offline = ref.watch(offlineProvider);
+    final dlQueue = ref.watch(downloadQueueProvider);
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final query = _searchQuery.trim().toLowerCase();
+    final filteredSongs = query.isEmpty
+        ? offline.songs
+        : offline.songs
+            .where(
+              (s) =>
+                  s.title.toLowerCase().contains(query) ||
+                  s.channel.toLowerCase().contains(query),
+            )
+            .toList();
 
     return CustomScrollView(
       slivers: [
@@ -95,55 +120,52 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                     softWrap: false,
                   ),
                 ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (value) => setState(() => _searchQuery = value),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'Search offline songs…',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                            tooltip: 'Clear search',
+                            icon: const Icon(Icons.close_rounded),
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: colorScheme.surfaceContainer,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: colorScheme.outlineVariant),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide(color: colorScheme.outlineVariant),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
         ),
-        if (offline.activeDownload != null)
-          SliverToBoxAdapter(
+        if (dlQueue.isDownloading ||
+            dlQueue.queuedSongs.isNotEmpty ||
+            dlQueue.completedOrFailedSongs.isNotEmpty)
+          const SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: colorScheme.primary),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            offline.activeDownload!.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.titleSmall,
-                          ),
-                        ),
-                        Text(
-                          '${offline.activeDownload!.mbDownloaded.toStringAsFixed(1)} MB',
-                          style: textTheme.labelSmall?.copyWith(
-                            color: colorScheme.secondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(
-                      value: offline.activeDownload!.progress,
-                      minHeight: 4,
-                    ),
-                  ],
-                ),
-              ),
+              padding: EdgeInsets.fromLTRB(20, 4, 20, 10),
+              child: DownloadQueueCard(),
             ),
           ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 100),
-          sliver: offline.songs.isEmpty
+          sliver: filteredSongs.isEmpty
               ? SliverToBoxAdapter(
                   child: Container(
                     padding: const EdgeInsets.all(20),
@@ -153,7 +175,9 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                       border: Border.all(color: colorScheme.outlineVariant),
                     ),
                     child: Text(
-                      'Import local audio files or play direct audio/RSS/M3U links via Play URL to build your zero-data library.',
+                      offline.songs.isEmpty
+                          ? 'Import local audio files or play direct audio/RSS/M3U links via Play URL to build your zero-data library.'
+                          : 'No offline songs match "${_searchQuery.trim()}".',
                       style: textTheme.bodyMedium?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -161,22 +185,26 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                   ),
                 )
               : SliverList.separated(
-                  itemCount: offline.songs.length,
+                  itemCount: filteredSongs.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
-                    final song = offline.songs[index];
+                    final song = filteredSongs[index];
                     return _OfflineSongCard(
                       song: song,
                       onPlay: () {
+                        final fullIndex =
+                            offline.songs.indexWhere((s) => s.id == song.id);
                         ref.read(playerProvider.notifier).playQueue(
                               offline.songs,
-                              startIndex: index,
+                              startIndex: fullIndex >= 0 ? fullIndex : 0,
                               playlistTitle: 'Offline Library',
                             );
                         context.go('/player');
                       },
                       onAddToPlaylist: () =>
                           showAddToPlaylistDialog(context, track: song),
+                      onPlayNext: () =>
+                          ref.read(playerProvider.notifier).playNext(song),
                       onDelete: () => _confirmDeleteSong(song),
                     );
                   },
@@ -212,26 +240,90 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
   }
 }
 
-class _OfflineSongCard extends StatelessWidget {
+class _OfflineSongCard extends StatefulWidget {
   const _OfflineSongCard({
     required this.song,
     required this.onPlay,
     required this.onAddToPlaylist,
+    required this.onPlayNext,
     required this.onDelete,
   });
 
   final YouTubeItem song;
   final VoidCallback onPlay;
   final VoidCallback onAddToPlaylist;
+  final VoidCallback onPlayNext;
   final VoidCallback onDelete;
+
+  @override
+  State<_OfflineSongCard> createState() => _OfflineSongCardState();
+}
+
+class _OfflineSongCardState extends State<_OfflineSongCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _queueAnimController;
+  late final Animation<double> _queueCurve;
+  bool _addedToQueue = false;
+  Timer? _resetTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _queueAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+      reverseDuration: const Duration(milliseconds: 350),
+    );
+    _queueCurve = CurvedAnimation(
+      parent: _queueAnimController,
+      curve: Curves.easeOutBack,
+      reverseCurve: Curves.easeInOut,
+    );
+  }
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    _queueAnimController.dispose();
+    super.dispose();
+  }
+
+  void _handlePlayNext() {
+    widget.onPlayNext();
+    _resetTimer?.cancel();
+    setState(() => _addedToQueue = true);
+    _queueAnimController.forward(from: 0.0);
+    _resetTimer = Timer(const Duration(milliseconds: 650), () {
+      if (!mounted) return;
+      _queueAnimController.reverse().whenComplete(() {
+        if (mounted) {
+          setState(() => _addedToQueue = false);
+        }
+      });
+    });
+  }
+
+  String _effectiveThumb(YouTubeItem item) {
+    final raw = item.thumbnailUrl.trim();
+    if (raw.startsWith('//')) return 'https:$raw';
+    if (raw.isNotEmpty) return raw;
+    if (!item.isPlaylist &&
+        !item.id.startsWith('local-') &&
+        !item.id.startsWith('url-') &&
+        item.id.isNotEmpty) {
+      return 'https://i.ytimg.com/vi/${item.id}/hqdefault.jpg';
+    }
+    return '';
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final thumbUrl = _effectiveThumb(widget.song);
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(16),
@@ -239,17 +331,25 @@ class _OfflineSongCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            decoration: BoxDecoration(
-              color: colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              '0 DATA',
-              style: textTheme.labelSmall?.copyWith(
-                color: colorScheme.secondary,
-              ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              width: 56,
+              height: 44,
+              color: colorScheme.surfaceContainerHigh,
+              child: thumbUrl.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: thumbUrl,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, _, _) => Icon(
+                        Icons.offline_pin_rounded,
+                        color: colorScheme.secondary,
+                      ),
+                    )
+                  : Icon(
+                      Icons.offline_pin_rounded,
+                      color: colorScheme.secondary,
+                    ),
             ),
           ),
           const SizedBox(width: 12),
@@ -258,38 +358,128 @@ class _OfflineSongCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  song.title,
+                  widget.song.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.titleSmall,
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  '${song.channel} · ${formatBytes(song.fileSizeBytes)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall,
+                Row(
+                  children: [
+                    Icon(
+                      Icons.offline_pin_rounded,
+                      size: 13,
+                      color: colorScheme.secondary,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        '${widget.song.channel} · ${formatBytes(widget.song.fileSizeBytes)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          IconButton(
-            onPressed: onPlay,
-            tooltip: 'Play',
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: Icon(Icons.play_arrow_rounded, color: colorScheme.primary),
-          ),
-          IconButton(
-            onPressed: onAddToPlaylist,
-            tooltip: 'Add to Playlist',
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: const Icon(Icons.playlist_add_rounded),
-          ),
-          IconButton(
-            onPressed: onDelete,
-            tooltip: 'Delete',
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: Icon(Icons.delete_outline_rounded, color: colorScheme.error),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    onPressed: widget.onPlay,
+                    tooltip: 'Play',
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                    icon: Icon(
+                      Icons.play_arrow_rounded,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: widget.onAddToPlaylist,
+                    tooltip: 'Add to Playlist',
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                    icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    onPressed: widget.onDelete,
+                    tooltip: 'Delete',
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      size: 20,
+                      color: colorScheme.error,
+                    ),
+                  ),
+                  AnimatedBuilder(
+                    animation: _queueCurve,
+                    builder: (context, _) {
+                      final t = _queueCurve.value.clamp(0.0, 1.0);
+                      final iconColor = Color.lerp(
+                        colorScheme.secondary,
+                        colorScheme.primary,
+                        t,
+                      );
+                      final bgColor = colorScheme.primary.withValues(
+                        alpha: 0.2 * t,
+                      );
+                      final scale = 1.0 + (0.25 * _queueCurve.value);
+                      return Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: bgColor,
+                        ),
+                        child: IconButton(
+                          onPressed: _handlePlayNext,
+                          tooltip: 'Add to Queue',
+                          padding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(
+                            minWidth: 40,
+                            minHeight: 40,
+                          ),
+                          icon: Transform.scale(
+                            scale: scale,
+                            child: Icon(
+                              _addedToQueue
+                                  ? Icons.playlist_add_check_rounded
+                                  : Icons.playlist_play_rounded,
+                              size: 22,
+                              color: iconColor,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
           ),
         ],
       ),

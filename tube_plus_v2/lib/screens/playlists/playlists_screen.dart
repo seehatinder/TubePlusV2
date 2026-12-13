@@ -248,12 +248,22 @@ class _PlaylistCard extends StatelessWidget {
   final VoidCallback onShare;
   final VoidCallback onDelete;
 
+  String _effectiveThumb(YouTubeItem item) {
+    final raw = item.thumbnailUrl.trim();
+    if (raw.startsWith('//')) return 'https:$raw';
+    if (raw.isNotEmpty) return raw;
+    if (!item.isPlaylist && !item.isDirectUrl && item.id.isNotEmpty) {
+      return 'https://i.ytimg.com/vi/${item.id}/hqdefault.jpg';
+    }
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final coverUrl =
-        playlist.tracks.isNotEmpty ? playlist.tracks.first.thumbnailUrl : '';
+        playlist.tracks.isNotEmpty ? _effectiveThumb(playlist.tracks.first) : '';
     final total = playlist.tracks.length;
     final offlineRatio = total == 0 ? 0.0 : (offlineCount / total).clamp(0.0, 1.0);
     final offlinePercent = (offlineRatio * 100).round();
@@ -272,158 +282,163 @@ class _PlaylistCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            width: 56,
-                            height: 56,
-                            color: colorScheme.surfaceContainerHigh,
-                            child: !skipThumbnails && coverUrl.isNotEmpty
-                                ? CachedNetworkImage(
-                                    imageUrl: coverUrl,
-                                    fit: BoxFit.cover,
-                                  )
-                                : Icon(
-                                    Icons.queue_music_rounded,
-                                    color: colorScheme.primary,
-                                  ),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                playlist.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: textTheme.titleMedium,
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: 52,
+                        height: 52,
+                        color: colorScheme.surfaceContainerHigh,
+                        child: coverUrl.isNotEmpty
+                            ? CachedNetworkImage(
+                                imageUrl: coverUrl,
+                                fit: BoxFit.cover,
+                                errorWidget: (_, _, _) => Icon(
+                                  Icons.queue_music_rounded,
+                                  color: colorScheme.primary,
+                                ),
+                              )
+                            : Icon(
+                                Icons.queue_music_rounded,
+                                color: colorScheme.primary,
                               ),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            playlist.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colorScheme.secondaryContainer,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  playlist.category,
+                                  style: textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.secondary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '$total tracks',
+                                style: textTheme.labelSmall,
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: colorScheme.secondaryContainer,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      playlist.category,
-                                      style: textTheme.labelSmall?.copyWith(
-                                        color: colorScheme.secondary,
-                                      ),
-                                    ),
+                                  Icon(
+                                    Icons.offline_pin_rounded,
+                                    size: 13,
+                                    color: offlinePercent > 0
+                                        ? colorScheme.secondary
+                                        : colorScheme.onSurfaceVariant,
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: colorScheme.surfaceContainerHigh,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      playlist.isYouTubeSource
-                                          ? 'YouTube'
-                                          : 'Custom',
-                                      style: textTheme.labelSmall,
-                                    ),
-                                  ),
+                                  const SizedBox(width: 3),
                                   Text(
-                                    '$total tracks',
-                                    style: textTheme.labelSmall,
+                                    '$offlinePercent% offline',
+                                    style: textTheme.labelSmall?.copyWith(
+                                      color: offlinePercent > 0
+                                          ? colorScheme.secondary
+                                          : colorScheme.onSurfaceVariant,
+                                      fontWeight: offlinePercent > 0
+                                          ? FontWeight.w700
+                                          : null,
+                                    ),
                                   ),
                                 ],
                               ),
                             ],
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    Row(
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.offline_pin_rounded,
-                          size: 14,
-                          color: offlinePercent > 0
-                              ? colorScheme.secondary
-                              : colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            '$offlinePercent% offline',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: textTheme.labelSmall?.copyWith(
-                              color: offlinePercent > 0
-                                  ? colorScheme.secondary
-                                  : colorScheme.onSurfaceVariant,
-                              fontWeight:
-                                  offlinePercent > 0 ? FontWeight.w700 : null,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              onPressed: onPlay,
+                              tooltip: 'Play Playlist',
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                minWidth: 40,
+                                minHeight: 40,
+                              ),
+                              icon: Icon(
+                                Icons.play_arrow_rounded,
+                                color: colorScheme.primary,
+                              ),
                             ),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: onPlay,
-                          tooltip: 'Play Playlist',
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                          icon: Icon(
-                            Icons.play_arrow_rounded,
-                            color: colorScheme.primary,
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: onShare,
-                          tooltip: 'Share Playlist',
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                          icon: const Icon(Icons.share_rounded, size: 20),
-                        ),
-                        IconButton(
-                          onPressed: onDelete,
-                          tooltip: 'Delete Playlist',
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
-                          ),
-                          icon: Icon(
-                            Icons.delete_outline_rounded,
-                            color: colorScheme.error,
-                          ),
-                        ),
-                        ReorderableDragStartListener(
-                          index: index,
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: Icon(
-                              Icons.drag_handle_rounded,
-                              size: 20,
-                              color: colorScheme.onSurfaceVariant,
+                            IconButton(
+                              onPressed: onShare,
+                              tooltip: 'Share Playlist',
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                minWidth: 40,
+                                minHeight: 40,
+                              ),
+                              icon: const Icon(Icons.share_rounded, size: 19),
                             ),
-                          ),
+                          ],
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              onPressed: onDelete,
+                              tooltip: 'Delete Playlist',
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                minWidth: 40,
+                                minHeight: 40,
+                              ),
+                              icon: Icon(
+                                Icons.delete_outline_rounded,
+                                size: 20,
+                                color: colorScheme.error,
+                              ),
+                            ),
+                            ReorderableDragStartListener(
+                              index: index,
+                              child: SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: Center(
+                                  child: Icon(
+                                    Icons.drag_handle_rounded,
+                                    size: 20,
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -464,6 +479,16 @@ class _PlaylistDetailView extends ConsumerWidget {
   final VoidCallback onShare;
   final VoidCallback onDelete;
 
+  String _effectiveThumb(YouTubeItem item) {
+    final raw = item.thumbnailUrl.trim();
+    if (raw.startsWith('//')) return 'https:$raw';
+    if (raw.isNotEmpty) return raw;
+    if (!item.isPlaylist && !item.isDirectUrl && item.id.isNotEmpty) {
+      return 'https://i.ytimg.com/vi/${item.id}/hqdefault.jpg';
+    }
+    return '';
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -489,23 +514,58 @@ class _PlaylistDetailView extends ConsumerWidget {
                 style: textTheme.titleLarge,
               ),
             ),
-            IconButton(
-              onPressed: onEdit,
-              tooltip: 'Edit',
+            PopupMenuButton<String>(
+              tooltip: 'Playlist actions',
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              icon: const Icon(Icons.edit_outlined),
-            ),
-            IconButton(
-              onPressed: onShare,
-              tooltip: 'Share',
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              icon: const Icon(Icons.share_rounded),
-            ),
-            IconButton(
-              onPressed: onDelete,
-              tooltip: 'Delete',
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              icon: Icon(Icons.delete_outline_rounded, color: colorScheme.error),
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (action) {
+                if (action == 'edit') {
+                  onEdit();
+                } else if (action == 'share') {
+                  onShare();
+                } else if (action == 'delete') {
+                  onDelete();
+                }
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem<String>(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit_outlined, size: 18),
+                      SizedBox(width: 10),
+                      Text('Edit'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'share',
+                  child: Row(
+                    children: [
+                      Icon(Icons.share_rounded, size: 18),
+                      SizedBox(width: 10),
+                      Text('Share'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.delete_outline_rounded,
+                        size: 18,
+                        color: colorScheme.error,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Delete',
+                        style: TextStyle(color: colorScheme.error),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -568,6 +628,7 @@ class _PlaylistDetailView extends ConsumerWidget {
                 .reorderTrackInPlaylist(playlist.id, oldIndex, newIndex),
             itemBuilder: (context, i) {
               final track = playlist.tracks[i];
+              final thumbUrl = _effectiveThumb(track);
               return Container(
                 key: ValueKey('pl-track-${playlist.id}-${track.id}'),
                 margin: const EdgeInsets.only(bottom: 8),
@@ -599,20 +660,39 @@ class _PlaylistDetailView extends ConsumerWidget {
                           ),
                         ),
                       ),
-                      if (!skipThumbnails && track.thumbnailUrl.isNotEmpty)
+                      if (thumbUrl.isNotEmpty)
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
                           child: CachedNetworkImage(
-                            imageUrl: track.thumbnailUrl,
-                            width: 48,
-                            height: 36,
+                            imageUrl: thumbUrl,
+                            width: 52,
+                            height: 40,
                             fit: BoxFit.cover,
+                            errorWidget: (_, _, _) => Container(
+                              width: 52,
+                              height: 40,
+                              color: colorScheme.surfaceContainerHigh,
+                              child: Icon(
+                                Icons.headphones_rounded,
+                                size: 20,
+                                color: colorScheme.secondary,
+                              ),
+                            ),
                           ),
                         )
                       else
-                        Icon(
-                          Icons.headphones_rounded,
-                          color: colorScheme.secondary,
+                        Container(
+                          width: 52,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: colorScheme.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Icon(
+                            Icons.headphones_rounded,
+                            size: 20,
+                            color: colorScheme.secondary,
+                          ),
                         ),
                     ],
                   ),

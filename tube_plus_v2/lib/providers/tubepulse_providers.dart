@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
+import 'package:tube_plus_v2/providers/download_queue_provider.dart';
 import 'package:tube_plus_v2/services/audio_playback_service.dart';
 import 'package:tube_plus_v2/services/background_audio_handler.dart';
 import 'package:tube_plus_v2/services/local_storage_service.dart';
@@ -440,6 +441,43 @@ class PlayerNotifier extends Notifier<PlayerState> {
     await _startTrack(resolvedItem);
   }
 
+  /// Appends [item] to the end of the play queue, or starts playing it
+  /// immediately if the queue is empty.
+  Future<void> playNext(YouTubeItem item) async {
+    if (item.isPlaylist) return;
+    if (state.queue.isEmpty) {
+      await playItem(item);
+      return;
+    }
+
+    final offlineSongs = ref.read(offlineProvider).songs;
+    final resolvedItem =
+        offlineSongs.where((s) => s.id == item.id).firstOrNull ?? item;
+
+    if (state.currentTrack?.id == resolvedItem.id) {
+      ref.read(snackBarNoticeProvider.notifier).show(
+            '"${resolvedItem.title}" is already playing.',
+          );
+      return;
+    }
+
+    final updatedQueue = [...state.queue];
+    final existingIdx = updatedQueue.indexWhere((e) => e.id == resolvedItem.id);
+    var adjustedCurrent = state.currentIndex;
+    if (existingIdx != -1) {
+      updatedQueue.removeAt(existingIdx);
+      if (existingIdx < adjustedCurrent) {
+        adjustedCurrent--;
+      }
+    }
+
+    updatedQueue.add(resolvedItem);
+    state = state.copyWith(
+      queue: updatedQueue,
+      currentIndex: adjustedCurrent,
+    );
+  }
+
   Future<void> jumpToIndex(int index) async {
     if (index < 0 || index >= state.queue.length) return;
     state = state.copyWith(
@@ -492,7 +530,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       if (!effectiveTrack.isOffline && !effectiveTrack.isPlaylist) {
         final progressive = await ref
             .read(offlineProvider.notifier)
-            .startProgressiveDownload(effectiveTrack);
+            .startProgressiveDownload(effectiveTrack, promoteToActive: true);
         if (gen != _playGeneration) {
           if (progressive != null) {
             await progressive.cancel();
@@ -640,6 +678,82 @@ class PlayerNotifier extends Notifier<PlayerState> {
       QueueRepeatMode.one => QueueRepeatMode.off,
     };
     state = state.copyWith(repeatMode: next);
+  }
+
+  void reorderQueue(int oldIndex, int newIndex) {
+    if (oldIndex < 0 ||
+        oldIndex >= state.queue.length ||
+        newIndex < 0 ||
+        newIndex >= state.queue.length ||
+        oldIndex == newIndex) {
+      return;
+    }
+    final updated = [...state.queue];
+    final moved = updated.removeAt(oldIndex);
+    updated.insert(newIndex, moved);
+
+    var updatedCurrent = state.currentIndex;
+    if (updatedCurrent == oldIndex) {
+      updatedCurrent = newIndex;
+    } else if (oldIndex < updatedCurrent && newIndex >= updatedCurrent) {
+      updatedCurrent--;
+    } else if (oldIndex > updatedCurrent && newIndex <= updatedCurrent) {
+      updatedCurrent++;
+    }
+
+    state = state.copyWith(
+      queue: updated,
+      currentIndex: updatedCurrent,
+    );
+  }
+
+  Future<void> removeFromQueue(int index) async {
+    if (index < 0 || index >= state.queue.length) return;
+    if (state.queue.length == 1) {
+      await clearQueue();
+      return;
+    }
+
+    final updated = [...state.queue]..removeAt(index);
+    if (index == state.currentIndex) {
+      final nextIndex = index.clamp(0, updated.length - 1);
+      state = state.copyWith(
+        queue: updated,
+        currentIndex: nextIndex,
+        progress: 0.0,
+        position: Duration.zero,
+      );
+      await _startTrack(updated[nextIndex]);
+      return;
+    }
+
+    final updatedCurrent =
+        index < state.currentIndex ? state.currentIndex - 1 : state.currentIndex;
+    state = state.copyWith(
+      queue: updated,
+      currentIndex: updatedCurrent,
+    );
+  }
+
+  Future<void> clearQueue() async {
+    ++_playGeneration;
+    final prevDownload = _activeProgressiveDownload;
+    _activeProgressiveDownload = null;
+    if (prevDownload != null) {
+      unawaited(prevDownload.closeServer());
+    }
+    await ref.read(audioPlaybackServiceProvider).stop();
+    state = state.copyWith(
+      queue: const [],
+      currentIndex: 0,
+      isPlaying: false,
+      isBuffering: false,
+      position: Duration.zero,
+      duration: Duration.zero,
+      progress: 0.0,
+      clearPlaylistTitle: true,
+      clearError: true,
+    );
   }
 
   void requestNotificationPermission() {
@@ -925,127 +1039,19 @@ class OfflineNotifier extends Notifier<OfflineState> {
         .show('Imported ${fresh.length} audio file(s) to Offline Library.');
   }
 
-  final Map<String, Future<ProgressiveTrackDownload?>> _inFlightDownloads = {};
-  final Map<String, ProgressiveTrackDownload> _activeHandles = {};
-  final Set<String> _cancelledIds = {};
+  /// Cancels an active download or removes a queued download.
+  Future<void> cancelDownload(String trackId) =>
+      ref.read(downloadQueueProvider.notifier).cancelOrRemove(trackId);
 
-  /// Cancels an active offline download for [trackId] and clears progress.
-  Future<void> cancelDownload(String trackId) async {
-    _cancelledIds.add(trackId);
-    _inFlightDownloads.remove(trackId);
-    final handle = _activeHandles.remove(trackId);
-    if (state.activeDownload?.trackId == trackId) {
-      setActiveDownload(null);
-    }
-    if (handle != null) {
-      await handle.cancel();
-    }
-  }
-
-  /// Starts a single-stream download to offline storage and resolves as soon as
-  /// enough bytes are buffered for parallel local playback. If the track is
-  /// already downloading, returns the same in-flight download handle.
+  /// Starts or reuses a sequential download and resolves as soon as enough
+  /// bytes are buffered for parallel playback.
   Future<ProgressiveTrackDownload?> startProgressiveDownload(
-    YouTubeItem item,
-  ) {
-    if (item.isPlaylist) return Future.value(null);
-    final existing = state.songs.where((s) => s.id == item.id).firstOrNull;
-    if (existing != null) return Future.value(null);
-
-    _cancelledIds.remove(item.id);
-    final active = _inFlightDownloads[item.id];
-    if (active != null) return active;
-
-    final future = _beginProgressiveDownload(item);
-    _inFlightDownloads[item.id] = future;
-    return future;
-  }
-
-  Future<ProgressiveTrackDownload?> _beginProgressiveDownload(
-    YouTubeItem item,
-  ) async {
-    final player = ref.read(playerProvider);
-    setActiveDownload(
-      AutoSaveProgress(
-        trackId: item.id,
-        title: item.title,
-        mbDownloaded: 0,
-        progress: 0.05,
-      ),
-    );
-
-    try {
-      final progressive = await ref
-          .read(offlineDownloadServiceProvider)
-          .startProgressiveDownload(
-            item,
-            preset: player.dataSaverPreset,
-            streamProxyBaseUrl: player.streamProxyUrl,
-            onProgress: (ratio, mb) {
-              if (_cancelledIds.contains(item.id)) return;
-              setActiveDownload(
-                AutoSaveProgress(
-                  trackId: item.id,
-                  title: item.title,
-                  mbDownloaded: mb,
-                  progress: ratio > 0 ? ratio : 0.3,
-                ),
-              );
-            },
-          );
-
-      if (_cancelledIds.remove(item.id)) {
-        _inFlightDownloads.remove(item.id);
-        await progressive.cancel();
-        if (state.activeDownload?.trackId == item.id) {
-          setActiveDownload(null);
-        }
-        return null;
-      }
-
-      _activeHandles[item.id] = progressive;
-
-      unawaited(
-        progressive.completedItem.then((downloaded) {
-          _inFlightDownloads.remove(item.id);
-          _activeHandles.remove(item.id);
-          if (downloaded.isOffline) {
-            saveItem(downloaded);
-            ref
-                .read(usageProvider.notifier)
-                .recordDownloadTraffic(rxBytes: downloaded.fileSizeBytes);
-          }
-          if (state.activeDownload?.trackId == item.id) {
-            setActiveDownload(null);
-          }
-        }).catchError((Object e, StackTrace s) {
-          _inFlightDownloads.remove(item.id);
-          _activeHandles.remove(item.id);
-          AppLogger.error(
-            'OfflineDownload',
-            'Progressive download failed for "${item.title}"',
-            e,
-            s,
-          );
-          if (state.activeDownload?.trackId == item.id) {
-            setActiveDownload(null);
-          }
-        }),
-      );
-
-      return progressive;
-    } catch (e) {
-      _inFlightDownloads.remove(item.id);
-      _activeHandles.remove(item.id);
-      if (state.activeDownload?.trackId == item.id) {
-        setActiveDownload(null);
-      }
-      if (_cancelledIds.remove(item.id)) {
-        return null;
-      }
-      rethrow;
-    }
-  }
+    YouTubeItem item, {
+    bool promoteToActive = false,
+  }) =>
+      ref
+          .read(downloadQueueProvider.notifier)
+          .enqueueSong(item, promoteToActive: promoteToActive);
 
   Future<YouTubeItem?> downloadTrack(
     YouTubeItem item, {
@@ -1064,20 +1070,17 @@ class OfflineNotifier extends Notifier<OfflineState> {
     }
 
     try {
-      final progressive = await startProgressiveDownload(item);
+      final progressive =
+          await ref.read(downloadQueueProvider.notifier).enqueueSong(item);
       if (progressive == null) {
         return state.songs.where((s) => s.id == item.id).firstOrNull;
       }
       return await progressive.completedItem;
     } catch (e, s) {
-      if (_cancelledIds.remove(item.id) ||
-          e.toString().contains('Download cancelled')) {
+      if (e.toString().contains('Download cancelled')) {
         return null;
       }
       AppLogger.error('OfflineDownload', 'Failed saving "${item.title}"', e, s);
-      if (state.activeDownload?.trackId == item.id) {
-        setActiveDownload(null);
-      }
       ref
           .read(snackBarNoticeProvider.notifier)
           .show('Offline download failed: $e');

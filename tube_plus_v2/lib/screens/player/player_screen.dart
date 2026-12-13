@@ -446,21 +446,48 @@ class PlayerScreen extends ConsumerWidget {
         const SizedBox(height: 20),
 
         // Interactive Queue List
-        Text(
-          'QUEUE (${player.queue.length} TRACKS)',
-          style: textTheme.labelSmall,
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'QUEUE (${player.queue.length} TRACKS)',
+                style: textTheme.labelSmall,
+              ),
+            ),
+            TextButton(
+              onPressed: () =>
+                  ref.read(playerProvider.notifier).clearQueue(),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              child: const Text('Clear'),
+            ),
+          ],
         ),
-        const SizedBox(height: 10),
-        for (var i = 0; i < player.queue.length; i++) ...[
-          _QueueTrackCard(
-            index: i,
-            item: player.queue[i],
-            isActive: i == player.currentIndex,
-            skipThumbnails: player.skipThumbnails,
-            onTap: () => ref.read(playerProvider.notifier).jumpToIndex(i),
+        const SizedBox(height: 8),
+        ReorderableListView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          buildDefaultDragHandles: false,
+          itemCount: player.queue.length,
+          onReorderItem: (oldIndex, newIndex) => ref
+              .read(playerProvider.notifier)
+              .reorderQueue(oldIndex, newIndex),
+          itemBuilder: (context, i) => Padding(
+            key: ObjectKey(player.queue[i]),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _QueueTrackCard(
+              index: i,
+              item: player.queue[i],
+              isActive: i == player.currentIndex,
+              skipThumbnails: player.skipThumbnails,
+              onTap: () => ref.read(playerProvider.notifier).jumpToIndex(i),
+              onRemove: () =>
+                  ref.read(playerProvider.notifier).removeFromQueue(i),
+            ),
           ),
-          const SizedBox(height: 8),
-        ],
+        ),
       ],
     );
   }
@@ -859,6 +886,7 @@ class _QueueTrackCard extends StatelessWidget {
     required this.isActive,
     required this.skipThumbnails,
     required this.onTap,
+    required this.onRemove,
   });
 
   final int index;
@@ -866,6 +894,7 @@ class _QueueTrackCard extends StatelessWidget {
   final bool isActive;
   final bool skipThumbnails;
   final VoidCallback onTap;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -889,8 +918,22 @@ class _QueueTrackCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
+              ReorderableDragStartListener(
+                index: index,
+                child: SizedBox(
+                  width: 36,
+                  height: 40,
+                  child: Center(
+                    child: Icon(
+                      Icons.drag_handle_rounded,
+                      size: 20,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
               SizedBox(
-                width: 24,
+                width: 22,
                 child: Text(
                   '${index + 1}',
                   style: textTheme.labelMedium?.copyWith(
@@ -944,9 +987,20 @@ class _QueueTrackCard extends StatelessWidget {
                 ),
               ),
               if (isActive) ...[
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Icon(Icons.graphic_eq_rounded, color: colorScheme.primary),
               ],
+              IconButton(
+                onPressed: onRemove,
+                tooltip: 'Remove from queue',
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(
+                  minWidth: 40,
+                  minHeight: 40,
+                ),
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
             ],
           ),
         ),
