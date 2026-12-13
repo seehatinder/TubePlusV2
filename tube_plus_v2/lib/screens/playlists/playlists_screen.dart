@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/widgets/category_picker.dart';
+import 'package:tube_plus_v2/widgets/reorder_proxy.dart';
 import 'package:tube_plus_v2/widgets/share_playlist_dialog.dart';
 
 class PlaylistsScreen extends ConsumerStatefulWidget {
@@ -161,6 +162,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     buildDefaultDragHandles: false,
+                    proxyDecorator: buildReorderProxyDecorator,
                     itemCount: filtered.length,
                     onReorderItem: (oldIndex, newIndex) => ref
                         .read(playlistsProvider.notifier)
@@ -622,6 +624,7 @@ class _PlaylistDetailView extends ConsumerWidget {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             buildDefaultDragHandles: false,
+            proxyDecorator: buildReorderProxyDecorator,
             itemCount: playlist.tracks.length,
             onReorderItem: (oldIndex, newIndex) => ref
                 .read(playlistsProvider.notifier)

@@ -6,6 +6,7 @@ import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/add_to_playlist_dialog.dart';
 import 'package:tube_plus_v2/widgets/category_picker.dart';
+import 'package:tube_plus_v2/widgets/reorder_proxy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class PlayerScreen extends ConsumerWidget {
@@ -449,9 +450,22 @@ class PlayerScreen extends ConsumerWidget {
         Row(
           children: [
             Expanded(
-              child: Text(
-                'QUEUE (${player.queue.length} TRACKS)',
-                style: textTheme.labelSmall,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'QUEUE (${player.queue.length} TRACKS)',
+                    style: textTheme.labelSmall,
+                  ),
+                  if (player.queue.length > 1)
+                    Text(
+                      'Drag ≡ handle to reorder',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                        fontSize: 10,
+                      ),
+                    ),
+                ],
               ),
             ),
             TextButton(
@@ -470,6 +484,7 @@ class PlayerScreen extends ConsumerWidget {
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           buildDefaultDragHandles: false,
+          proxyDecorator: buildReorderProxyDecorator,
           itemCount: player.queue.length,
           onReorderItem: (oldIndex, newIndex) => ref
               .read(playerProvider.notifier)

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/download_queue_models.dart';
 import 'package:tube_plus_v2/providers/download_queue_provider.dart';
+import 'package:tube_plus_v2/widgets/reorder_proxy.dart';
 
 /// Displays the active sequential download, reorderable pending queue, and
 /// recent completion/failure statuses from [downloadQueueProvider].
@@ -122,6 +123,7 @@ class DownloadQueueCard extends ConsumerWidget {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               buildDefaultDragHandles: false,
+              proxyDecorator: buildReorderProxyDecorator,
               itemCount: pending.length,
               onReorderItem: notifier.reorderQueuedSongs,
               itemBuilder: (context, index) {
