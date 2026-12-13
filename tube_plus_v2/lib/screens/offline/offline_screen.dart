@@ -25,6 +25,7 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   bool _deleteWithoutConfirm = false;
+  final Set<String> _expandedGroupIds = {};
 
   @override
   void initState() {
@@ -208,13 +209,41 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
     final query = _searchQuery.trim().toLowerCase();
     final filteredSongs = query.isEmpty
         ? offline.songs
-        : offline.songs
-            .where(
-              (s) =>
-                  s.title.toLowerCase().contains(query) ||
-                  s.channel.toLowerCase().contains(query),
-            )
-            .toList();
+        : offline.songs.where((s) {
+            if (s.title.toLowerCase().contains(query) ||
+                s.channel.toLowerCase().contains(query)) {
+              return true;
+            }
+            return playlists.any(
+              (pl) =>
+                  pl.name.toLowerCase().contains(query) &&
+                  pl.tracks.any((t) => t.id == s.id),
+            );
+          }).toList();
+
+    final filteredById = {for (final s in filteredSongs) s.id: s};
+    final groupedSections = <({UserPlaylist playlist, List<YouTubeItem> songs})>[];
+    final groupedSongIds = <String>{};
+
+    for (final pl in playlists) {
+      if (pl.tracks.length <= 10) continue;
+      final songsInGroup = <YouTubeItem>[];
+      for (final track in pl.tracks) {
+        final match = filteredById[track.id];
+        if (match != null) {
+          songsInGroup.add(match);
+          groupedSongIds.add(match.id);
+        }
+      }
+      if (songsInGroup.isNotEmpty) {
+        groupedSections.add((playlist: pl, songs: songsInGroup));
+      }
+    }
+
+    final ungroupedSongs = [
+      for (final s in filteredSongs)
+        if (!groupedSongIds.contains(s.id)) s,
+    ];
 
     return CustomScrollView(
       slivers: [
@@ -298,7 +327,7 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                   onChanged: (value) => setState(() => _searchQuery = value),
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
-                    hintText: 'Search offline songs…',
+                    hintText: 'Search offline songs or playlists…',
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
@@ -364,45 +393,120 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
                     ),
                   ),
                 )
-              : SliverList.separated(
-                  itemCount: filteredSongs.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final song = filteredSongs[index];
-                    final songPlaylists = [
-                      for (final pl in playlists)
-                        if (pl.tracks.any((t) => t.id == song.id)) pl,
-                    ];
-                    return _OfflineSongCard(
-                      song: song,
-                      playlists: songPlaylists,
-                      onPlay: () {
-                        ref.read(playerProvider.notifier).playItem(song);
-                        context.go('/player');
-                      },
-                      onTapPlaylist: (pl) async {
-                        if (pl.tracks.isEmpty) return;
-                        final playerNotifier =
-                            ref.read(playerProvider.notifier);
-                        await playerNotifier.clearQueue();
-                        await playerNotifier.playQueue(
-                          pl.tracks,
-                          playlistTitle: pl.name,
-                        );
-                      },
-                      onAddToPlaylist: () =>
-                          showAddToPlaylistDialog(context, track: song),
-                      onPlayNext: () =>
-                          ref.read(playerProvider.notifier).playNext(song),
-                      onDelete: () {
-                        if (_deleteWithoutConfirm) {
-                          ref.read(offlineProvider.notifier).deleteSong(song.id);
-                        } else {
-                          _confirmDeleteSong(song);
-                        }
-                      },
-                    );
-                  },
+              : SliverList.list(
+                  children: [
+                    for (final group in groupedSections) ...[
+                      _OfflinePlaylistGroupCard(
+                        playlist: group.playlist,
+                        offlineSongs: group.songs,
+                        isExpanded: _expandedGroupIds
+                            .contains(group.playlist.id),
+                        onToggleExpand: () {
+                          setState(() {
+                            if (_expandedGroupIds
+                                .contains(group.playlist.id)) {
+                              _expandedGroupIds.remove(group.playlist.id);
+                            } else {
+                              _expandedGroupIds.add(group.playlist.id);
+                            }
+                          });
+                        },
+                        onPlayPlaylist: () async {
+                          if (group.playlist.tracks.isEmpty) return;
+                          final playerNotifier =
+                              ref.read(playerProvider.notifier);
+                          await playerNotifier.clearQueue();
+                          await playerNotifier.playQueue(
+                            group.playlist.tracks,
+                            playlistTitle: group.playlist.name,
+                          );
+                          if (context.mounted) context.go('/player');
+                        },
+                        buildSongCard: (song) {
+                          final songPlaylists = [
+                            for (final pl in playlists)
+                              if (pl.tracks.any((t) => t.id == song.id)) pl,
+                          ];
+                          return _OfflineSongCard(
+                            song: song,
+                            playlists: songPlaylists,
+                            onPlay: () {
+                              ref.read(playerProvider.notifier).playItem(song);
+                              context.go('/player');
+                            },
+                            onTapPlaylist: (pl) async {
+                              if (pl.tracks.isEmpty) return;
+                              final playerNotifier =
+                                  ref.read(playerProvider.notifier);
+                              await playerNotifier.clearQueue();
+                              await playerNotifier.playQueue(
+                                pl.tracks,
+                                playlistTitle: pl.name,
+                              );
+                            },
+                            onAddToPlaylist: () =>
+                                showAddToPlaylistDialog(context, track: song),
+                            onPlayNext: () =>
+                                ref.read(playerProvider.notifier).playNext(song),
+                            onDelete: () {
+                              if (_deleteWithoutConfirm) {
+                                ref
+                                    .read(offlineProvider.notifier)
+                                    .deleteSong(song.id);
+                              } else {
+                                _confirmDeleteSong(song);
+                              }
+                            },
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    for (var i = 0; i < ungroupedSongs.length; i++) ...[
+                      Builder(
+                        builder: (context) {
+                          final song = ungroupedSongs[i];
+                          final songPlaylists = [
+                            for (final pl in playlists)
+                              if (pl.tracks.any((t) => t.id == song.id)) pl,
+                          ];
+                          return _OfflineSongCard(
+                            song: song,
+                            playlists: songPlaylists,
+                            onPlay: () {
+                              ref.read(playerProvider.notifier).playItem(song);
+                              context.go('/player');
+                            },
+                            onTapPlaylist: (pl) async {
+                              if (pl.tracks.isEmpty) return;
+                              final playerNotifier =
+                                  ref.read(playerProvider.notifier);
+                              await playerNotifier.clearQueue();
+                              await playerNotifier.playQueue(
+                                pl.tracks,
+                                playlistTitle: pl.name,
+                              );
+                            },
+                            onAddToPlaylist: () =>
+                                showAddToPlaylistDialog(context, track: song),
+                            onPlayNext: () =>
+                                ref.read(playerProvider.notifier).playNext(song),
+                            onDelete: () {
+                              if (_deleteWithoutConfirm) {
+                                ref
+                                    .read(offlineProvider.notifier)
+                                    .deleteSong(song.id);
+                              } else {
+                                _confirmDeleteSong(song);
+                              }
+                            },
+                          );
+                        },
+                      ),
+                      if (i < ungroupedSongs.length - 1)
+                        const SizedBox(height: 10),
+                    ],
+                  ],
                 ),
         ),
       ],
@@ -820,6 +924,126 @@ class _AnimatedPlaylistPillState extends State<_AnimatedPlaylistPill>
           ),
         );
       },
+    );
+  }
+}
+
+class _OfflinePlaylistGroupCard extends StatelessWidget {
+  const _OfflinePlaylistGroupCard({
+    required this.playlist,
+    required this.offlineSongs,
+    required this.isExpanded,
+    required this.onToggleExpand,
+    required this.onPlayPlaylist,
+    required this.buildSongCard,
+  });
+
+  final UserPlaylist playlist;
+  final List<YouTubeItem> offlineSongs;
+  final bool isExpanded;
+  final VoidCallback onToggleExpand;
+  final VoidCallback onPlayPlaylist;
+  final Widget Function(YouTubeItem song) buildSongCard;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isExpanded
+                  ? colorScheme.secondary
+                  : colorScheme.outlineVariant,
+            ),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: onToggleExpand,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: colorScheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      Icons.folder_copy_rounded,
+                      color: colorScheme.secondary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          playlist.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${offlineSongs.length} offline songs · ${playlist.category}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: colorScheme.secondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: onPlayPlaylist,
+                    tooltip: 'Play Playlist',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    icon: Icon(
+                      Icons.play_arrow_rounded,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                  Icon(
+                    isExpanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 4),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (isExpanded) ...[
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.only(left: 12),
+            child: Column(
+              children: [
+                for (var i = 0; i < offlineSongs.length; i++) ...[
+                  buildSongCard(offlineSongs[i]),
+                  if (i < offlineSongs.length - 1) const SizedBox(height: 8),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
