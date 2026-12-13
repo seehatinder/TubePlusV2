@@ -43,11 +43,16 @@ class PlayerScreen extends ConsumerWidget {
     final trackDownloadProgress =
         isTrackDownloading ? (offline.activeDownload?.progress ?? 0.0) : 0.0;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
-      children: [
-        // Header Row
-        Row(
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header Row
+                Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
@@ -467,30 +472,33 @@ class PlayerScreen extends ConsumerWidget {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        ReorderableListView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          buildDefaultDragHandles: false,
-          proxyDecorator: buildReorderProxyDecorator,
-          onReorderStart: onReorderDragStart,
-          itemCount: player.queue.length,
-          onReorderItem: (oldIndex, newIndex) => ref
-              .read(playerProvider.notifier)
-              .reorderQueue(oldIndex, newIndex),
-          itemBuilder: (context, i) => ReorderableDelayedDragStartListener(
-            key: ObjectKey(player.queue[i]),
-            index: i,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _QueueTrackCard(
-                index: i,
-                item: player.queue[i],
-                isActive: i == player.currentIndex,
-                skipThumbnails: player.skipThumbnails,
-                onTap: () => ref.read(playerProvider.notifier).jumpToIndex(i),
-                onRemove: () =>
-                    ref.read(playerProvider.notifier).removeFromQueue(i),
+              ],
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
+          sliver: SliverReorderableList(
+            proxyDecorator: buildReorderProxyDecorator,
+            onReorderStart: onReorderDragStart,
+            itemCount: player.queue.length,
+            onReorderItem: (oldIndex, newIndex) => ref
+                .read(playerProvider.notifier)
+                .reorderQueue(oldIndex, newIndex),
+            itemBuilder: (context, i) => ReorderableDelayedDragStartListener(
+              key: ObjectKey(player.queue[i]),
+              index: i,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _QueueTrackCard(
+                  index: i,
+                  item: player.queue[i],
+                  isActive: i == player.currentIndex,
+                  skipThumbnails: player.skipThumbnails,
+                  onTap: () => ref.read(playerProvider.notifier).jumpToIndex(i),
+                  onRemove: () =>
+                      ref.read(playerProvider.notifier).removeFromQueue(i),
+                ),
               ),
             ),
           ),

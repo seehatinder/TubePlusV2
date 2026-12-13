@@ -346,9 +346,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
       state = state.copyWith(position: pos);
       final now = DateTime.now();
       if (state.queue.isNotEmpty &&
-          now.difference(_lastPersistedAt).inSeconds >= 3) {
+          now.difference(_lastPersistedAt).inSeconds >= 10) {
         _lastPersistedAt = now;
-        _persistPlayerState();
+        _persistPlayerState(syncAudioHandler: false);
       }
     });
     _durationSub = service.durationStream.listen((dur) {
@@ -507,8 +507,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
   }
 
-  void _persistPlayerState() {
-    ref.read(audioHandlerProvider)?.updateQueueItems(state.queue);
+  void _persistPlayerState({bool syncAudioHandler = true}) {
+    if (syncAudioHandler) {
+      ref.read(audioHandlerProvider)?.updateQueueItems(state.queue);
+    }
     unawaited(
       ref.read(localStorageServiceProvider).saveLastPlayerState(
             queue: state.queue,
