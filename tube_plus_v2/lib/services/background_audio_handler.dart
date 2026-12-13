@@ -13,10 +13,20 @@ class TubePulseAudioHandler extends BaseAudioHandler
         playbackState.add(_transformEvent(event));
       }
     });
+    _durationSub = _player.durationStream.listen((dur) {
+      final current = mediaItem.value;
+      if (dur != null &&
+          dur > Duration.zero &&
+          current != null &&
+          current.duration != dur) {
+        mediaItem.add(current.copyWith(duration: dur));
+      }
+    });
   }
 
   final AudioPlayer _player;
   StreamSubscription<PlaybackEvent>? _eventSub;
+  StreamSubscription<Duration?>? _durationSub;
 
   Future<void> Function()? onSkipNext;
   Future<void> Function()? onSkipPrevious;
@@ -139,10 +149,25 @@ class TubePulseAudioHandler extends BaseAudioHandler
     _savedPlaylists = savedPlaylists;
   }
 
+  static Duration? _parseDurationLabel(String label) {
+    final trimmed = label.trim();
+    if (trimmed.isEmpty) return null;
+    final parts = trimmed.split(':').map(int.tryParse).toList();
+    if (parts.any((p) => p == null)) return null;
+    if (parts.length == 2) {
+      return Duration(minutes: parts[0]!, seconds: parts[1]!);
+    }
+    if (parts.length == 3) {
+      return Duration(hours: parts[0]!, minutes: parts[1]!, seconds: parts[2]!);
+    }
+    return null;
+  }
+
   static MediaItem toMediaItem(YouTubeItem item) => MediaItem(
         id: item.id,
         title: item.title,
         artist: item.channel,
+        duration: _parseDurationLabel(item.durationLabel),
         artUri:
             item.thumbnailUrl.isNotEmpty ? Uri.tryParse(item.thumbnailUrl) : null,
       );
@@ -299,6 +324,7 @@ class TubePulseAudioHandler extends BaseAudioHandler
   @override
   Future<void> onTaskRemoved() async {
     await _eventSub?.cancel();
+    await _durationSub?.cancel();
     await stop();
   }
 
