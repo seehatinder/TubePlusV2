@@ -375,181 +375,17 @@ class _OfflineScreenState extends ConsumerState<OfflineScreen> {
   }
 
   Future<void> _showOfflinePlaylistDialog({UserPlaylist? existing}) async {
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final initialCat = existing?.category ?? kPresetPlaylistCategories.first;
-    final isPreset = kPresetPlaylistCategories.contains(initialCat);
-    final customCtrl =
-        TextEditingController(text: isPreset ? '' : initialCat);
-    var selectedCategory =
-        isPreset ? initialCat : kPresetPlaylistCategories.first;
-    var isCustom = !isPreset;
-
     await showDialog<void>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(
-            existing == null ? 'New Offline Playlist' : 'Edit Offline Playlist',
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  autofocus: true,
-                  decoration: const InputDecoration(hintText: 'Playlist name'),
-                ),
-                const SizedBox(height: 14),
-                CategoryPicker(
-                  selectedCategory: selectedCategory,
-                  isCustom: isCustom,
-                  customController: customCtrl,
-                  onSelectPreset: (c) => setDialogState(() {
-                    isCustom = false;
-                    selectedCategory = c;
-                  }),
-                  onSelectCustom: () => setDialogState(() => isCustom = true),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              child: const Text('Cancel'),
-            ),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: nameCtrl,
-              builder: (context, value, _) => FilledButton(
-                onPressed: value.text.trim().isEmpty
-                    ? null
-                    : () {
-                        final cat = isCustom
-                            ? customCtrl.text.trim()
-                            : selectedCategory;
-                        if (existing == null) {
-                          ref
-                              .read(offlineProvider.notifier)
-                              .createOfflinePlaylist(
-                                name: nameCtrl.text,
-                                category: cat,
-                              );
-                        } else {
-                          ref
-                              .read(offlineProvider.notifier)
-                              .updateOfflinePlaylist(
-                                playlistId: existing.id,
-                                name: nameCtrl.text,
-                                category: cat,
-                              );
-                        }
-                        Navigator.of(context).pop();
-                      },
-                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                child: Text(existing == null ? 'Create' : 'Save'),
-              ),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _OfflinePlaylistDialog(existing: existing),
     );
-    nameCtrl.dispose();
-    customCtrl.dispose();
   }
 
   Future<void> _showAddToOfflinePlaylistDialog(YouTubeItem song) async {
-    final playlists = ref.read(offlineProvider).playlists;
-    final nameCtrl = TextEditingController();
-    final customCtrl = TextEditingController();
-    var selectedCategory = kPresetPlaylistCategories.first;
-    var isCustom = false;
-
     await showDialog<void>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Add to Offline Playlist'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  song.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 12),
-                for (final pl in playlists)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(pl.name),
-                    subtitle: Text('${pl.category} · ${pl.tracks.length} tracks'),
-                    onTap: () {
-                      ref
-                          .read(offlineProvider.notifier)
-                          .addTrackToOfflinePlaylist(pl.id, song);
-                      Navigator.of(context).pop();
-                    },
-                  ),
-                const Divider(),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'Or create new offline playlist',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                CategoryPicker(
-                  selectedCategory: selectedCategory,
-                  isCustom: isCustom,
-                  customController: customCtrl,
-                  onSelectPreset: (c) => setDialogState(() {
-                    isCustom = false;
-                    selectedCategory = c;
-                  }),
-                  onSelectCustom: () => setDialogState(() => isCustom = true),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              child: const Text('Cancel'),
-            ),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: nameCtrl,
-              builder: (context, value, _) => FilledButton(
-                onPressed: value.text.trim().isEmpty
-                    ? null
-                    : () {
-                        final cat = isCustom
-                            ? customCtrl.text.trim()
-                            : selectedCategory;
-                        ref
-                            .read(offlineProvider.notifier)
-                            .createOfflinePlaylist(
-                              name: nameCtrl.text,
-                              category: cat,
-                              initialTracks: [song],
-                            );
-                        Navigator.of(context).pop();
-                      },
-                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                child: const Text('Create & Add'),
-              ),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _AddToOfflinePlaylistDialog(song: song),
     );
-    nameCtrl.dispose();
-    customCtrl.dispose();
   }
 }
 
@@ -841,6 +677,213 @@ class _OfflinePlaylistDetailView extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
         ],
+      ],
+    );
+  }
+}
+
+class _OfflinePlaylistDialog extends ConsumerStatefulWidget {
+  const _OfflinePlaylistDialog({this.existing});
+
+  final UserPlaylist? existing;
+
+  @override
+  ConsumerState<_OfflinePlaylistDialog> createState() =>
+      _OfflinePlaylistDialogState();
+}
+
+class _OfflinePlaylistDialogState
+    extends ConsumerState<_OfflinePlaylistDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _customCtrl;
+  late String _selectedCategory;
+  late bool _isCustom;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final initialCat = existing?.category ?? kPresetPlaylistCategories.first;
+    final isPreset = kPresetPlaylistCategories.contains(initialCat);
+    _customCtrl = TextEditingController(text: isPreset ? '' : initialCat);
+    _selectedCategory = isPreset ? initialCat : kPresetPlaylistCategories.first;
+    _isCustom = !isPreset;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _customCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = widget.existing;
+    return AlertDialog(
+      title: Text(
+        existing == null ? 'New Offline Playlist' : 'Edit Offline Playlist',
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: 'Playlist name'),
+            ),
+            const SizedBox(height: 14),
+            CategoryPicker(
+              selectedCategory: _selectedCategory,
+              isCustom: _isCustom,
+              customController: _customCtrl,
+              onSelectPreset: (c) => setState(() {
+                _isCustom = false;
+                _selectedCategory = c;
+              }),
+              onSelectCustom: () => setState(() => _isCustom = true),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          child: const Text('Cancel'),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _nameCtrl,
+          builder: (context, value, _) => FilledButton(
+            onPressed: value.text.trim().isEmpty
+                ? null
+                : () {
+                    final cat =
+                        _isCustom ? _customCtrl.text.trim() : _selectedCategory;
+                    if (existing == null) {
+                      ref.read(offlineProvider.notifier).createOfflinePlaylist(
+                            name: _nameCtrl.text,
+                            category: cat,
+                          );
+                    } else {
+                      ref.read(offlineProvider.notifier).updateOfflinePlaylist(
+                            playlistId: existing.id,
+                            name: _nameCtrl.text,
+                            category: cat,
+                          );
+                    }
+                    Navigator.of(context).pop();
+                  },
+            style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+            child: Text(existing == null ? 'Create' : 'Save'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddToOfflinePlaylistDialog extends ConsumerStatefulWidget {
+  const _AddToOfflinePlaylistDialog({required this.song});
+
+  final YouTubeItem song;
+
+  @override
+  ConsumerState<_AddToOfflinePlaylistDialog> createState() =>
+      _AddToOfflinePlaylistDialogState();
+}
+
+class _AddToOfflinePlaylistDialogState
+    extends ConsumerState<_AddToOfflinePlaylistDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _customCtrl = TextEditingController();
+  String _selectedCategory = kPresetPlaylistCategories.first;
+  bool _isCustom = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _customCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final playlists = ref.watch(offlineProvider).playlists;
+    return AlertDialog(
+      title: const Text('Add to Offline Playlist'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.song.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 12),
+            for (final pl in playlists)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(pl.name),
+                subtitle: Text('${pl.category} · ${pl.tracks.length} tracks'),
+                onTap: () {
+                  ref
+                      .read(offlineProvider.notifier)
+                      .addTrackToOfflinePlaylist(pl.id, widget.song);
+                  Navigator.of(context).pop();
+                },
+              ),
+            const Divider(),
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                hintText: 'Or create new offline playlist',
+              ),
+            ),
+            const SizedBox(height: 10),
+            CategoryPicker(
+              selectedCategory: _selectedCategory,
+              isCustom: _isCustom,
+              customController: _customCtrl,
+              onSelectPreset: (c) => setState(() {
+                _isCustom = false;
+                _selectedCategory = c;
+              }),
+              onSelectCustom: () => setState(() => _isCustom = true),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          child: const Text('Cancel'),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _nameCtrl,
+          builder: (context, value, _) => FilledButton(
+            onPressed: value.text.trim().isEmpty
+                ? null
+                : () {
+                    final cat =
+                        _isCustom ? _customCtrl.text.trim() : _selectedCategory;
+                    ref.read(offlineProvider.notifier).createOfflinePlaylist(
+                          name: _nameCtrl.text,
+                          category: cat,
+                          initialTracks: [widget.song],
+                        );
+                    Navigator.of(context).pop();
+                  },
+            style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+            child: const Text('Create & Add'),
+          ),
+        ),
       ],
     );
   }

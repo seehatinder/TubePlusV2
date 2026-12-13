@@ -193,100 +193,10 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
   }
 
   Future<void> _showPlaylistEditorDialog({UserPlaylist? existing}) async {
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final descCtrl = TextEditingController(text: existing?.description ?? '');
-    final initialCat = existing?.category ?? kPresetPlaylistCategories.first;
-    final isPreset = kPresetPlaylistCategories.contains(initialCat);
-    final customCtrl =
-        TextEditingController(text: isPreset ? '' : initialCat);
-    var selectedCategory =
-        isPreset ? initialCat : kPresetPlaylistCategories.first;
-    var isCustom = !isPreset;
-
     await showDialog<void>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(existing == null ? 'New Playlist' : 'Edit Playlist'),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      hintText: 'Playlist name (required)',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: descCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      hintText: 'Description (optional)',
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  CategoryPicker(
-                    selectedCategory: selectedCategory,
-                    isCustom: isCustom,
-                    customController: customCtrl,
-                    onSelectPreset: (cat) => setDialogState(() {
-                      isCustom = false;
-                      selectedCategory = cat;
-                    }),
-                    onSelectCustom: () => setDialogState(() => isCustom = true),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              child: const Text('Cancel'),
-            ),
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: nameCtrl,
-              builder: (context, value, _) => FilledButton(
-                onPressed: value.text.trim().isEmpty
-                    ? null
-                    : () {
-                        final cat = isCustom
-                            ? customCtrl.text.trim()
-                            : selectedCategory;
-                        if (existing == null) {
-                          ref.read(playlistsProvider.notifier).createPlaylist(
-                                name: nameCtrl.text,
-                                description: descCtrl.text,
-                                category: cat,
-                              );
-                        } else {
-                          ref.read(playlistsProvider.notifier).updatePlaylist(
-                                playlistId: existing.id,
-                                name: nameCtrl.text,
-                                description: descCtrl.text,
-                                category: cat,
-                              );
-                        }
-                        Navigator.of(context).pop();
-                      },
-                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                child: Text(existing == null ? 'Create' : 'Save'),
-              ),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _PlaylistEditorDialog(existing: existing),
     );
-    nameCtrl.dispose();
-    descCtrl.dispose();
-    customCtrl.dispose();
   }
 }
 
@@ -599,6 +509,126 @@ class _PlaylistDetailView extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
           ],
+      ],
+    );
+  }
+}
+
+class _PlaylistEditorDialog extends ConsumerStatefulWidget {
+  const _PlaylistEditorDialog({this.existing});
+
+  final UserPlaylist? existing;
+
+  @override
+  ConsumerState<_PlaylistEditorDialog> createState() =>
+      _PlaylistEditorDialogState();
+}
+
+class _PlaylistEditorDialogState extends ConsumerState<_PlaylistEditorDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _descCtrl;
+  late final TextEditingController _customCtrl;
+  late String _selectedCategory;
+  late bool _isCustom;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _descCtrl = TextEditingController(text: existing?.description ?? '');
+    final initialCat = existing?.category ?? kPresetPlaylistCategories.first;
+    final isPreset = kPresetPlaylistCategories.contains(initialCat);
+    _customCtrl = TextEditingController(text: isPreset ? '' : initialCat);
+    _selectedCategory = isPreset ? initialCat : kPresetPlaylistCategories.first;
+    _isCustom = !isPreset;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    _customCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = widget.existing;
+    return AlertDialog(
+      title: Text(existing == null ? 'New Playlist' : 'Edit Playlist'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'Playlist name (required)',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _descCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  hintText: 'Description (optional)',
+                ),
+              ),
+              const SizedBox(height: 14),
+              CategoryPicker(
+                selectedCategory: _selectedCategory,
+                isCustom: _isCustom,
+                customController: _customCtrl,
+                onSelectPreset: (cat) => setState(() {
+                  _isCustom = false;
+                  _selectedCategory = cat;
+                }),
+                onSelectCustom: () => setState(() => _isCustom = true),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          child: const Text('Cancel'),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _nameCtrl,
+          builder: (context, value, _) => FilledButton(
+            onPressed: value.text.trim().isEmpty
+                ? null
+                : () {
+                    final cat = _isCustom
+                        ? _customCtrl.text.trim()
+                        : _selectedCategory;
+                    if (existing == null) {
+                      ref.read(playlistsProvider.notifier).createPlaylist(
+                            name: _nameCtrl.text,
+                            description: _descCtrl.text,
+                            category: cat,
+                          );
+                    } else {
+                      ref.read(playlistsProvider.notifier).updatePlaylist(
+                            playlistId: existing.id,
+                            name: _nameCtrl.text,
+                            description: _descCtrl.text,
+                            category: cat,
+                          );
+                    }
+                    Navigator.of(context).pop();
+                  },
+            style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+            child: Text(existing == null ? 'Create' : 'Save'),
+          ),
+        ),
       ],
     );
   }

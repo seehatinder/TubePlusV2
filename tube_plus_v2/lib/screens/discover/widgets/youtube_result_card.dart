@@ -123,6 +123,40 @@ class YouTubeResultCard extends StatelessWidget {
                         ),
                       ),
                       Positioned(
+                        top: 12,
+                        right: 12,
+                        child: isSavedOffline
+                            ? Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colorScheme.secondary,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.offline_pin_rounded,
+                                      size: 14,
+                                      color: colorScheme.onSecondary,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      'OFFLINE',
+                                      style: textTheme.labelSmall?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: colorScheme.onSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      Positioned(
                         right: 12,
                         bottom: 12,
                         child: Container(
@@ -138,15 +172,21 @@ class YouTubeResultCard extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                isAudioOnly
-                                    ? Icons.headphones_rounded
-                                    : Icons.play_arrow_rounded,
+                                isSavedOffline
+                                    ? Icons.offline_pin_rounded
+                                    : isAudioOnly
+                                        ? Icons.headphones_rounded
+                                        : Icons.play_arrow_rounded,
                                 size: 14,
                                 color: colorScheme.secondary,
                               ),
                               const SizedBox(width: 5),
                               Text(
-                                isAudioOnly ? 'STREAM AUDIO' : 'PLAY',
+                                isSavedOffline
+                                    ? 'PLAY OFFLINE'
+                                    : isAudioOnly
+                                        ? 'STREAM AUDIO'
+                                        : 'PLAY',
                                 style: textTheme.labelSmall?.copyWith(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w700,
@@ -256,13 +296,19 @@ class YouTubeResultCard extends StatelessWidget {
                                 ),
                               ),
                               icon: Icon(
-                                isAudioOnly
-                                    ? Icons.headphones_rounded
-                                    : Icons.play_arrow_rounded,
+                                isSavedOffline
+                                    ? Icons.offline_pin_rounded
+                                    : isAudioOnly
+                                        ? Icons.headphones_rounded
+                                        : Icons.play_arrow_rounded,
                                 size: 18,
                               ),
                               label: Text(
-                                isAudioOnly ? 'Play Audio' : 'Play',
+                                isSavedOffline
+                                    ? 'Play Offline'
+                                    : isAudioOnly
+                                        ? 'Play Audio'
+                                        : 'Play',
                                 maxLines: 1,
                                 softWrap: false,
                                 overflow: TextOverflow.ellipsis,

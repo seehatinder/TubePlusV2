@@ -22,7 +22,9 @@ abstract interface class AudioPlaybackService {
     YouTubeItem item, {
     required DataSaverPreset preset,
     String streamProxyBaseUrl = '',
+    Uri? overrideStreamUri,
   });
+  Future<void> stop();
   Future<void> pause();
   Future<void> resume();
   Future<void> seek(Duration position);
@@ -126,8 +128,19 @@ class JustAudioPlaybackService implements AudioPlaybackService {
     YouTubeItem item, {
     required DataSaverPreset preset,
     String streamProxyBaseUrl = '',
+    Uri? overrideStreamUri,
   }) async {
     audioHandler?.setCurrentTrack(item);
+
+    if (overrideStreamUri != null) {
+      AppLogger.info(
+        'JustAudio',
+        'Playing parallel progressive local stream: $overrideStreamUri',
+      );
+      await _player.setAudioSource(AudioSource.uri(overrideStreamUri));
+      await _player.play();
+      return null;
+    }
 
     if (item.isOffline &&
         item.streamUrl != null &&
@@ -230,6 +243,15 @@ class JustAudioPlaybackService implements AudioPlaybackService {
       );
       rethrow;
     }
+  }
+
+  @override
+  Future<void> stop() async {
+    await _player.stop();
+    await _player.seek(Duration.zero);
+    _positionController.add(Duration.zero);
+    _durationController.add(Duration.zero);
+    _progressController.add(0.0);
   }
 
   @override

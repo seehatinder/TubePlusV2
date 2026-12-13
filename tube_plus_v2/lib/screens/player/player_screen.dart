@@ -445,68 +445,10 @@ class PlayerScreen extends ConsumerWidget {
     WidgetRef ref,
     List<YouTubeItem> queue,
   ) async {
-    final nameCtrl = TextEditingController();
-    final customCtrl = TextEditingController();
-    var selectedCategory = kPresetPlaylistCategories.first;
-    var isCustom = false;
-
     await showDialog<void>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Save Queue as Playlist'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  autofocus: true,
-                  decoration: const InputDecoration(hintText: 'Playlist name'),
-                ),
-                const SizedBox(height: 14),
-                CategoryPicker(
-                  selectedCategory: selectedCategory,
-                  isCustom: isCustom,
-                  customController: customCtrl,
-                  onSelectPreset: (c) => setState(() {
-                    isCustom = false;
-                    selectedCategory = c;
-                  }),
-                  onSelectCustom: () => setState(() => isCustom = true),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) return;
-                final cat =
-                    isCustom ? customCtrl.text.trim() : selectedCategory;
-                ref.read(playlistsProvider.notifier).createPlaylist(
-                      name: name,
-                      category: cat,
-                      initialTracks: queue,
-                    );
-                Navigator.of(context).pop();
-              },
-              style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => _SaveQueueDialog(queue: queue),
     );
-    nameCtrl.dispose();
-    customCtrl.dispose();
   }
 }
 
@@ -666,9 +608,8 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final showArt = !widget.track.isOffline &&
-        !widget.skipThumbnails &&
-        widget.track.thumbnailUrl.isNotEmpty;
+    final showArt =
+        !widget.skipThumbnails && widget.track.thumbnailUrl.isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -680,7 +621,7 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
       child: Column(
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
                 padding:
@@ -695,32 +636,101 @@ class _AudioStudioStageCardState extends State<_AudioStudioStageCard>
                       : widget.isSavedOffline
                           ? 'Offline Audio · 0 Data'
                           : widget.preset.title,
+                  maxLines: 1,
+                  softWrap: false,
                   style: textTheme.labelSmall?.copyWith(
                     color: colorScheme.secondary,
                   ),
                 ),
               ),
-              Text(
-                widget.isBuffering
-                    ? (widget.serverLabel != null
-                        ? 'Buffering from ${widget.serverLabel}…'
-                        : 'Buffering…')
-                    : (widget.track.isOffline
-                        ? '0 B'
-                        : widget.sessionBytesLabel),
-                style: textTheme.labelSmall,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  widget.isBuffering
+                      ? (widget.serverLabel != null
+                          ? 'Buffering from\n${widget.serverLabel}…'
+                          : 'Buffering…')
+                      : (widget.track.isOffline
+                          ? '0 B'
+                          : widget.sessionBytesLabel),
+                  maxLines: 2,
+                  textAlign: TextAlign.end,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.labelSmall,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 18),
           if (showArt)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: CachedNetworkImage(
-                imageUrl: widget.track.thumbnailUrl,
-                width: 140,
-                height: 140,
-                fit: BoxFit.cover,
+            SizedBox(
+              width: 156,
+              height: 156,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: CachedNetworkImage(
+                      imageUrl: widget.track.thumbnailUrl,
+                      width: 156,
+                      height: 156,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, _, _) => Container(
+                        width: 156,
+                        height: 156,
+                        color: colorScheme.surfaceContainer,
+                        child: Icon(
+                          widget.isSavedOffline
+                              ? Icons.offline_pin_rounded
+                              : Icons.graphic_eq_rounded,
+                          size: 48,
+                          color: colorScheme.secondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.isDownloading)
+                    Container(
+                      width: 156,
+                      height: 156,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Center(
+                        child: SizedBox(
+                          width: 56,
+                          height: 56,
+                          child: CircularProgressIndicator(
+                            value: widget.downloadProgress > 0
+                                ? widget.downloadProgress
+                                : null,
+                            strokeWidth: 4,
+                            color: colorScheme.secondary,
+                            backgroundColor: colorScheme.outlineVariant,
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (widget.isSavedOffline)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Container(
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(
+                          color: colorScheme.secondary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.offline_pin_rounded,
+                          size: 16,
+                          color: colorScheme.onSecondary,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             )
           else
@@ -904,6 +914,83 @@ class _QueueTrackCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _SaveQueueDialog extends ConsumerStatefulWidget {
+  const _SaveQueueDialog({required this.queue});
+
+  final List<YouTubeItem> queue;
+
+  @override
+  ConsumerState<_SaveQueueDialog> createState() => _SaveQueueDialogState();
+}
+
+class _SaveQueueDialogState extends ConsumerState<_SaveQueueDialog> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _customCtrl = TextEditingController();
+  String _selectedCategory = kPresetPlaylistCategories.first;
+  bool _isCustom = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _customCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Save Queue as Playlist'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: 'Playlist name'),
+            ),
+            const SizedBox(height: 14),
+            CategoryPicker(
+              selectedCategory: _selectedCategory,
+              isCustom: _isCustom,
+              customController: _customCtrl,
+              onSelectPreset: (c) => setState(() {
+                _isCustom = false;
+                _selectedCategory = c;
+              }),
+              onSelectCustom: () => setState(() => _isCustom = true),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _nameCtrl.text.trim();
+            if (name.isEmpty) return;
+            final cat =
+                _isCustom ? _customCtrl.text.trim() : _selectedCategory;
+            ref.read(playlistsProvider.notifier).createPlaylist(
+                  name: name,
+                  category: cat,
+                  initialTracks: widget.queue,
+                );
+            Navigator.of(context).pop();
+          },
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

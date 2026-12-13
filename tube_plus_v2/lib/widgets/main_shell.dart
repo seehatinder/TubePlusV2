@@ -45,7 +45,7 @@ const List<_NavItem> _navItems = [
   ),
 ];
 
-class MainShell extends ConsumerWidget {
+class MainShell extends ConsumerStatefulWidget {
   const MainShell({
     super.key,
     required this.navigationShell,
@@ -53,18 +53,79 @@ class MainShell extends ConsumerWidget {
 
   final StatefulNavigationShell navigationShell;
 
+  @override
+  ConsumerState<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends ConsumerState<MainShell> {
   static const int _playerBranchIndex = 1;
   static const int _offlineBranchIndex = 3;
 
-  void _onSelectBranch(int index) {
-    navigationShell.goBranch(
-      index,
-      initialLocation: index == navigationShell.currentIndex,
-    );
+  final List<int> _tabHistory = [];
+  late int _lastBranchIndex;
+  bool _isGoingBack = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastBranchIndex = widget.navigationShell.currentIndex;
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void didUpdateWidget(covariant MainShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final current = widget.navigationShell.currentIndex;
+    if (!_isGoingBack && current != _lastBranchIndex) {
+      if (_tabHistory.isEmpty || _tabHistory.last != _lastBranchIndex) {
+        _tabHistory.add(_lastBranchIndex);
+      }
+      _lastBranchIndex = current;
+    }
+  }
+
+  void _onSelectBranch(int index) {
+    final current = widget.navigationShell.currentIndex;
+    if (index != current) {
+      setState(() {
+        if (_tabHistory.isEmpty || _tabHistory.last != current) {
+          _tabHistory.add(current);
+        }
+        _lastBranchIndex = index;
+      });
+    }
+    widget.navigationShell.goBranch(
+      index,
+      initialLocation: index == current,
+    );
+  }
+
+  void _handleBackPress() {
+    if (_tabHistory.isNotEmpty) {
+      final previous = _tabHistory.removeLast();
+      setState(() {
+        _isGoingBack = true;
+        _lastBranchIndex = previous;
+      });
+      widget.navigationShell.goBranch(previous);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _isGoingBack = false;
+      });
+      return;
+    }
+    if (widget.navigationShell.currentIndex != 0) {
+      setState(() {
+        _isGoingBack = true;
+        _lastBranchIndex = 0;
+      });
+      widget.navigationShell.goBranch(0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _isGoingBack = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     ref.listen<SnackBarNotice?>(snackBarNoticeProvider, (previous, next) {
       if (next == null || next.id == previous?.id) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
@@ -87,34 +148,41 @@ class MainShell extends ConsumerWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final player = ref.watch(playerProvider);
+    final currentIndex = widget.navigationShell.currentIndex;
     final showMiniPlayer = player.queue.isNotEmpty &&
-        navigationShell.currentIndex != _playerBranchIndex;
+        currentIndex != _playerBranchIndex;
 
     final navLabelStyle = (textTheme.labelSmall ?? const TextStyle()).copyWith(
       fontSize: 11,
       letterSpacing: 0,
     );
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isExpanded = constraints.maxWidth >= 600;
+    return PopScope(
+      canPop: _tabHistory.isEmpty && currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _handleBackPress();
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isExpanded = constraints.maxWidth >= 600;
 
-        if (!isExpanded) {
-          return Scaffold(
-            body: SafeArea(
-              bottom: false,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: Column(
-                    children: [
-                      const _TopServerBar(),
-                      Expanded(child: navigationShell),
-                    ],
+          if (!isExpanded) {
+            return Scaffold(
+              body: SafeArea(
+                bottom: false,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: Column(
+                      children: [
+                        const _TopServerBar(),
+                        Expanded(child: widget.navigationShell),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
             bottomNavigationBar: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -135,7 +203,7 @@ class MainShell extends ConsumerWidget {
                   ),
                   child: NavigationBar(
                     backgroundColor: colorScheme.surfaceContainer,
-                    selectedIndex: navigationShell.currentIndex,
+                    selectedIndex: currentIndex,
                     labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                     onDestinationSelected: _onSelectBranch,
                     destinations: [
@@ -159,7 +227,7 @@ class MainShell extends ConsumerWidget {
               children: [
                 NavigationRail(
                   backgroundColor: colorScheme.surfaceContainer,
-                  selectedIndex: navigationShell.currentIndex,
+                  selectedIndex: currentIndex,
                   labelType: NavigationRailLabelType.all,
                   onDestinationSelected: _onSelectBranch,
                   destinations: [
@@ -190,7 +258,7 @@ class MainShell extends ConsumerWidget {
                         child: Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 760),
-                            child: navigationShell,
+                            child: widget.navigationShell,
                           ),
                         ),
                       ),
@@ -212,6 +280,7 @@ class MainShell extends ConsumerWidget {
           ),
         );
       },
+      ),
     );
   }
 }

@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/services/audio_playback_service.dart';
 import 'package:tube_plus_v2/services/background_audio_handler.dart';
-import 'package:tube_plus_v2/services/local_notification_service.dart';
 import 'package:tube_plus_v2/services/local_storage_service.dart';
 import 'package:tube_plus_v2/services/offline_download_service.dart';
 import 'package:tube_plus_v2/services/traffic_meter_service.dart';
@@ -287,6 +286,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
   StreamSubscription<int>? _rxSub;
   StreamSubscription<void>? _completedSub;
   final Random _random = Random();
+  int _playGeneration = 0;
+  ProgressiveTrackDownload? _activeProgressiveDownload;
 
   @override
   PlayerState build() {
@@ -341,6 +342,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       _progressSub?.cancel();
       _rxSub?.cancel();
       _completedSub?.cancel();
+      _activeProgressiveDownload?.cancel();
     });
 
     _hydratePrefs();
@@ -451,6 +453,26 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> _startTrack(YouTubeItem track) async {
+    final gen = ++_playGeneration;
+    final prevDownload = _activeProgressiveDownload;
+    _activeProgressiveDownload = null;
+    if (prevDownload != null) {
+      unawaited(prevDownload.cancel());
+    }
+
+    // Immediately stop any previous audio so it doesn't keep playing while
+    // the newly selected song is connecting or buffering.
+    state = state.copyWith(
+      isBuffering: true,
+      isPlaying: false,
+      position: Duration.zero,
+      duration: Duration.zero,
+      progress: 0.0,
+      clearError: true,
+    );
+    await ref.read(audioPlaybackServiceProvider).stop();
+    if (gen != _playGeneration) return;
+
     final offlineMatch =
         ref.read(offlineProvider).songs.where((s) => s.id == track.id).firstOrNull;
     var effectiveTrack = offlineMatch ?? track;
@@ -464,40 +486,81 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
 
     ref.read(usageProvider.notifier).recordTrackPlayed(isAudioOnly: true);
-    state = state.copyWith(clearError: true);
 
     try {
-      // Single-stream offline-first pipeline: download once, then play locally.
+      Uri? parallelPlayUri;
       if (!effectiveTrack.isOffline && !effectiveTrack.isPlaylist) {
-        state = state.copyWith(isBuffering: true, isPlaying: false);
-        await ref.read(audioPlaybackServiceProvider).pause();
-        final downloaded = await ref
+        final progressive = await ref
             .read(offlineProvider.notifier)
-            .downloadTrack(effectiveTrack, silentStart: true);
-        if (downloaded == null) {
-          state = state.copyWith(
-            isBuffering: false,
-            isPlaying: false,
-            errorMessage: 'Failed to download audio for offline playback.',
-          );
+            .startProgressiveDownload(effectiveTrack);
+        if (gen != _playGeneration) {
+          if (progressive != null) {
+            await progressive.cancel();
+          }
           return;
         }
-        effectiveTrack = downloaded;
-        final idx = state.queue.indexWhere((e) => e.id == track.id);
-        if (idx != -1) {
-          final updated = [...state.queue];
-          updated[idx] = downloaded;
-          state = state.copyWith(queue: updated);
+        if (progressive != null) {
+          _activeProgressiveDownload = progressive;
+          parallelPlayUri = progressive.playUri;
+          unawaited(
+            progressive.completedItem.then((downloaded) {
+              if (gen != _playGeneration) return;
+              final idx = state.queue.indexWhere((e) => e.id == track.id);
+              if (idx != -1) {
+                final updated = [...state.queue];
+                updated[idx] = downloaded;
+                state = state.copyWith(queue: updated);
+              }
+            }).catchError((_) {}),
+          );
+        } else {
+          final freshOffline = ref
+              .read(offlineProvider)
+              .songs
+              .where((s) => s.id == track.id)
+              .firstOrNull;
+          if (freshOffline != null) {
+            effectiveTrack = freshOffline;
+          }
         }
       }
 
+      if (gen != _playGeneration) return;
       state = state.copyWith(isBuffering: false, isPlaying: true);
-      await ref.read(audioPlaybackServiceProvider).playItem(
-            effectiveTrack,
-            preset: state.dataSaverPreset,
-            streamProxyBaseUrl: state.streamProxyUrl,
+      try {
+        await ref.read(audioPlaybackServiceProvider).playItem(
+              effectiveTrack,
+              preset: state.dataSaverPreset,
+              streamProxyBaseUrl: state.streamProxyUrl,
+              overrideStreamUri: parallelPlayUri,
+            );
+      } catch (e, s) {
+        final activeProg = _activeProgressiveDownload;
+        if (parallelPlayUri != null &&
+            activeProg != null &&
+            gen == _playGeneration) {
+          AppLogger.error(
+            'PlayerNotifier',
+            'Parallel stream failed, waiting for local file completion',
+            e,
+            s,
           );
+          state = state.copyWith(isBuffering: true, isPlaying: false);
+          final downloaded = await activeProg.completedItem;
+          if (gen != _playGeneration) return;
+          effectiveTrack = downloaded;
+          state = state.copyWith(isBuffering: false, isPlaying: true);
+          await ref.read(audioPlaybackServiceProvider).playItem(
+                effectiveTrack,
+                preset: state.dataSaverPreset,
+                streamProxyBaseUrl: state.streamProxyUrl,
+              );
+        } else {
+          rethrow;
+        }
+      }
     } catch (e, s) {
+      if (gen != _playGeneration) return;
       AppLogger.error(
         'PlayerNotifier',
         'Playback error for "${effectiveTrack.title}" (${effectiveTrack.id})',
@@ -802,6 +865,69 @@ class OfflineNotifier extends Notifier<OfflineState> {
         .show('Imported ${fresh.length} audio file(s) to Offline Library.');
   }
 
+  /// Starts a single-stream download to offline storage and resolves as soon as
+  /// enough bytes are buffered for parallel local playback.
+  Future<ProgressiveTrackDownload?> startProgressiveDownload(
+    YouTubeItem item,
+  ) async {
+    if (item.isPlaylist) return null;
+    final existing = state.songs.where((s) => s.id == item.id).firstOrNull;
+    if (existing != null) return null;
+
+    final player = ref.read(playerProvider);
+    setActiveDownload(
+      AutoSaveProgress(
+        trackId: item.id,
+        title: item.title,
+        mbDownloaded: 0,
+        progress: 0.05,
+      ),
+    );
+
+    final progressive =
+        await ref.read(offlineDownloadServiceProvider).startProgressiveDownload(
+              item,
+              preset: player.dataSaverPreset,
+              streamProxyBaseUrl: player.streamProxyUrl,
+              onProgress: (ratio, mb) {
+                setActiveDownload(
+                  AutoSaveProgress(
+                    trackId: item.id,
+                    title: item.title,
+                    mbDownloaded: mb,
+                    progress: ratio > 0 ? ratio : 0.3,
+                  ),
+                );
+              },
+            );
+
+    unawaited(
+      progressive.completedItem.then((downloaded) {
+        if (downloaded.isOffline) {
+          saveItem(downloaded);
+          ref
+              .read(usageProvider.notifier)
+              .recordDownloadTraffic(rxBytes: downloaded.fileSizeBytes);
+        }
+        if (state.activeDownload?.trackId == item.id) {
+          setActiveDownload(null);
+        }
+      }).catchError((Object e, StackTrace s) {
+        AppLogger.error(
+          'OfflineDownload',
+          'Progressive download failed for "${item.title}"',
+          e,
+          s,
+        );
+        if (state.activeDownload?.trackId == item.id) {
+          setActiveDownload(null);
+        }
+      }),
+    );
+
+    return progressive;
+  }
+
   Future<YouTubeItem?> downloadTrack(
     YouTubeItem item, {
     bool silentStart = false,
@@ -855,15 +981,6 @@ class OfflineNotifier extends Notifier<OfflineState> {
           .read(usageProvider.notifier)
           .recordDownloadTraffic(rxBytes: downloaded.fileSizeBytes);
       setActiveDownload(null);
-      final sizeLabel = formatBytes(downloaded.fileSizeBytes);
-      ref.read(snackBarNoticeProvider.notifier).show(
-            'Saved "${item.title}" offline ($sizeLabel).',
-            showOfflineAction: true,
-          );
-      await ref.read(localNotificationServiceProvider).showOfflineSaved(
-            title: 'Saved Offline ($sizeLabel)',
-            body: item.title,
-          );
       return downloaded;
     } catch (e, s) {
       AppLogger.error('OfflineDownload', 'Failed saving "${item.title}"', e, s);
@@ -1325,10 +1442,6 @@ class DiscoverNotifier extends Notifier<DiscoverState> {
 
         state = state.copyWith(clearAutoSave: true);
         ref.read(offlineProvider.notifier).setActiveDownload(null);
-        ref.read(snackBarNoticeProvider.notifier).show(
-              'Saved "${first.title}" to Offline.',
-              showOfflineAction: true,
-            );
       }
     } finally {
       resolver.dispose();
@@ -1370,10 +1483,6 @@ final offlineDownloadServiceProvider = Provider<OfflineDownloadService>((ref) {
   ref.onDispose(service.dispose);
   return service;
 });
-
-final localNotificationServiceProvider = Provider<LocalNotificationService>(
-  (ref) => LocalNotificationService(),
-);
 
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
   ThemeModeNotifier.new,

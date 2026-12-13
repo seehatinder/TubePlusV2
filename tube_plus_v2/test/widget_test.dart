@@ -76,10 +76,14 @@ class _FakeAudioPlaybackService implements AudioPlaybackService {
     YouTubeItem item, {
     required DataSaverPreset preset,
     String streamProxyBaseUrl = '',
+    Uri? overrideStreamUri,
   }) async {
     _playingController.add(true);
     return null;
   }
+
+  @override
+  Future<void> stop() async => _playingController.add(false);
 
   @override
   Future<void> pause() async => _playingController.add(false);
