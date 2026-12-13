@@ -180,38 +180,42 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                             (t) => t.isOffline || offlineIds.contains(t.id),
                           )
                           .length;
-                      return Padding(
+                      return ReorderableDelayedDragStartListener(
                         key: ValueKey('playlist-${pl.id}'),
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _PlaylistCard(
-                          index: index,
-                          playlist: pl,
-                          offlineCount: offlineCount,
-                          skipThumbnails: skipThumbnails,
-                          onOpen: () => setState(() => _openPlaylistId = pl.id),
-                          onPlay: () {
-                            if (pl.tracks.isEmpty) {
-                              ref.read(snackBarNoticeProvider.notifier).show(
-                                    'Add tracks to "${pl.name}" before playing.',
-                                  );
-                              return;
-                            }
-                            ref.read(playerProvider.notifier).playQueue(
-                                  pl.tracks,
-                                  playlistTitle: pl.name,
-                                );
-                            context.go('/player');
-                          },
-                          onShare: () => showSharePlaylistDialog(
-                            context,
+                        index: index,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _PlaylistCard(
+                            index: index,
                             playlist: pl,
-                            onFeedback: (msg) => ref
-                                .read(snackBarNoticeProvider.notifier)
-                                .show(msg),
+                            offlineCount: offlineCount,
+                            skipThumbnails: skipThumbnails,
+                            onOpen: () =>
+                                setState(() => _openPlaylistId = pl.id),
+                            onPlay: () {
+                              if (pl.tracks.isEmpty) {
+                                ref.read(snackBarNoticeProvider.notifier).show(
+                                      'Add tracks to "${pl.name}" before playing.',
+                                    );
+                                return;
+                              }
+                              ref.read(playerProvider.notifier).playQueue(
+                                    pl.tracks,
+                                    playlistTitle: pl.name,
+                                  );
+                              context.go('/player');
+                            },
+                            onShare: () => showSharePlaylistDialog(
+                              context,
+                              playlist: pl,
+                              onFeedback: (msg) => ref
+                                  .read(snackBarNoticeProvider.notifier)
+                                  .show(msg),
+                            ),
+                            onDelete: () => ref
+                                .read(playlistsProvider.notifier)
+                                .deletePlaylist(pl.id),
                           ),
-                          onDelete: () => ref
-                              .read(playlistsProvider.notifier)
-                              .deletePlaylist(pl.id),
                         ),
                       );
                     },
@@ -427,20 +431,7 @@ class _PlaylistCard extends StatelessWidget {
                                 color: colorScheme.error,
                               ),
                             ),
-                            ReorderableDragStartListener(
-                              index: index,
-                              child: SizedBox(
-                                width: 40,
-                                height: 40,
-                                child: Center(
-                                  child: Icon(
-                                    Icons.drag_handle_rounded,
-                                    size: 20,
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            ),
+                            const SizedBox(width: 40, height: 40),
                           ],
                         ),
                       ],
@@ -634,110 +625,96 @@ class _PlaylistDetailView extends ConsumerWidget {
             itemBuilder: (context, i) {
               final track = playlist.tracks[i];
               final thumbUrl = _effectiveThumb(track);
-              return Container(
+              return ReorderableDelayedDragStartListener(
                 key: ValueKey('pl-track-${playlist.id}-${track.id}'),
-                margin: const EdgeInsets.only(bottom: 8),
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: colorScheme.outlineVariant),
-                ),
-                child: ListTile(
-                  onTap: () {
-                    ref.read(playerProvider.notifier).playQueue(
-                          playlist.tracks,
-                          startIndex: i,
-                          playlistTitle: playlist.name,
-                        );
-                    context.go('/player');
-                  },
-                  leading: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ReorderableDragStartListener(
-                        index: i,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: Icon(
-                            Icons.drag_handle_rounded,
-                            size: 20,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      if (thumbUrl.isNotEmpty)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: CachedNetworkImage(
-                            imageUrl: thumbUrl,
-                            width: 52,
-                            height: 40,
-                            fit: BoxFit.cover,
-                            errorWidget: (_, _, _) => Container(
+                index: i,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: colorScheme.outlineVariant),
+                  ),
+                  child: ListTile(
+                    onTap: () {
+                      ref.read(playerProvider.notifier).playQueue(
+                            playlist.tracks,
+                            startIndex: i,
+                            playlistTitle: playlist.name,
+                          );
+                      context.go('/player');
+                    },
+                    leading: thumbUrl.isNotEmpty
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: CachedNetworkImage(
+                              imageUrl: thumbUrl,
                               width: 52,
                               height: 40,
-                              color: colorScheme.surfaceContainerHigh,
-                              child: Icon(
-                                Icons.headphones_rounded,
-                                size: 20,
-                                color: colorScheme.secondary,
+                              fit: BoxFit.cover,
+                              errorWidget: (_, _, _) => Container(
+                                width: 52,
+                                height: 40,
+                                color: colorScheme.surfaceContainerHigh,
+                                child: Icon(
+                                  Icons.headphones_rounded,
+                                  size: 20,
+                                  color: colorScheme.secondary,
+                                ),
                               ),
                             ),
+                          )
+                        : Container(
+                            width: 52,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: colorScheme.surfaceContainerHigh,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              Icons.headphones_rounded,
+                              size: 20,
+                              color: colorScheme.secondary,
+                            ),
                           ),
-                        )
-                      else
-                        Container(
-                          width: 52,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: colorScheme.surfaceContainerHigh,
-                            borderRadius: BorderRadius.circular(8),
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          child: Icon(
-                            Icons.headphones_rounded,
-                            size: 20,
+                        ),
+                        if (track.isOffline || offlineIds.contains(track.id)) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.offline_pin_rounded,
+                            size: 16,
                             color: colorScheme.secondary,
                           ),
-                        ),
-                    ],
-                  ),
-                  title: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (track.isOffline || offlineIds.contains(track.id)) ...[
-                        const SizedBox(width: 6),
-                        Icon(
-                          Icons.offline_pin_rounded,
-                          size: 16,
-                          color: colorScheme.secondary,
-                        ),
+                        ],
                       ],
-                    ],
-                  ),
-                  subtitle: Text(
-                    track.channel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: IconButton(
-                    onPressed: () => ref
-                        .read(playlistsProvider.notifier)
-                        .removeTrackFromPlaylist(
-                          playlist.id,
-                          track.id,
-                        ),
-                    tooltip: 'Remove',
-                    constraints: const BoxConstraints(
-                      minWidth: 48,
-                      minHeight: 48,
                     ),
-                    icon: const Icon(Icons.remove_circle_outline_rounded),
+                    subtitle: Text(
+                      track.channel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: IconButton(
+                      onPressed: () => ref
+                          .read(playlistsProvider.notifier)
+                          .removeTrackFromPlaylist(
+                            playlist.id,
+                            track.id,
+                          ),
+                      tooltip: 'Remove',
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      icon: const Icon(Icons.remove_circle_outline_rounded),
+                    ),
                   ),
                 ),
               );

@@ -459,7 +459,7 @@ class PlayerScreen extends ConsumerWidget {
                   ),
                   if (player.queue.length > 1)
                     Text(
-                      'Drag ≡ handle to reorder',
+                      'Hold & drag any track to reorder',
                       style: textTheme.labelSmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                         fontSize: 10,
@@ -915,10 +915,24 @@ class _QueueTrackCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onRemove;
 
+  String _effectiveThumb(YouTubeItem track) {
+    final raw = track.thumbnailUrl.trim();
+    if (raw.startsWith('//')) return 'https:$raw';
+    if (raw.isNotEmpty) return raw;
+    if (!track.isPlaylist &&
+        !track.id.startsWith('local-') &&
+        !track.id.startsWith('url-') &&
+        track.id.isNotEmpty) {
+      return 'https://i.ytimg.com/vi/${track.id}/hqdefault.jpg';
+    }
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final thumbUrl = _effectiveThumb(item);
 
     return Container(
       decoration: BoxDecoration(
@@ -937,22 +951,8 @@ class _QueueTrackCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              ReorderableDragStartListener(
-                index: index,
-                child: SizedBox(
-                  width: 36,
-                  height: 40,
-                  child: Center(
-                    child: Icon(
-                      Icons.drag_handle_rounded,
-                      size: 20,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
               SizedBox(
-                width: 22,
+                width: 24,
                 child: Text(
                   '${index + 1}',
                   style: textTheme.labelMedium?.copyWith(
@@ -962,27 +962,30 @@ class _QueueTrackCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (!skipThumbnails) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    width: 72,
-                    height: 46,
-                    color: colorScheme.surfaceContainerHigh,
-                    child: item.thumbnailUrl.isNotEmpty
-                        ? CachedNetworkImage(
-                            imageUrl: item.thumbnailUrl,
-                            fit: BoxFit.cover,
-                          )
-                        : Icon(
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  width: 60,
+                  height: 44,
+                  color: colorScheme.surfaceContainerHigh,
+                  child: thumbUrl.isNotEmpty
+                      ? CachedNetworkImage(
+                          imageUrl: thumbUrl,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, _, _) => Icon(
                             Icons.headphones_rounded,
                             size: 20,
                             color: colorScheme.secondary,
                           ),
-                  ),
+                        )
+                      : Icon(
+                          Icons.headphones_rounded,
+                          size: 20,
+                          color: colorScheme.secondary,
+                        ),
                 ),
-                const SizedBox(width: 12),
-              ],
+              ),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
