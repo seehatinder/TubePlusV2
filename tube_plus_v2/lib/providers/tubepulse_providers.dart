@@ -300,6 +300,30 @@ class PlayerNotifier extends Notifier<PlayerState> {
     if (handler != null) {
       handler.onSkipNext = () => skipNext();
       handler.onSkipPrevious = () => skipPrevious();
+      handler.onSkipToQueueItem = (index) => jumpToIndex(index);
+      handler.onPlayMediaId = _handleCarPlayMediaId;
+      handler.onPlayFromSearch = _handleCarPlaySearch;
+
+      ref.listen<OfflineState>(offlineProvider, (_, next) {
+        handler.updateMediaTree(
+          offlineTracks: next.songs,
+          offlinePlaylists: next.playlists,
+          savedPlaylists: ref.read(playlistsProvider),
+        );
+      });
+      ref.listen<List<UserPlaylist>>(playlistsProvider, (_, next) {
+        handler.updateMediaTree(
+          offlineTracks: ref.read(offlineProvider).songs,
+          offlinePlaylists: ref.read(offlineProvider).playlists,
+          savedPlaylists: next,
+        );
+      });
+
+      handler.updateMediaTree(
+        offlineTracks: ref.read(offlineProvider).songs,
+        offlinePlaylists: ref.read(offlineProvider).playlists,
+        savedPlaylists: ref.read(playlistsProvider),
+      );
     }
     _playingSub?.cancel();
     _bufferingSub?.cancel();
@@ -362,8 +386,97 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     final initialRestored =
         _clearedInSession ? null : ref.read(initialLastPlayerStateProvider);
+    final initialState =
+        restorePlayerStateFromMap(initialRestored) ?? const PlayerState();
+    if (handler != null && initialState.queue.isNotEmpty) {
+      handler.updateQueueItems(initialState.queue);
+    }
     _hydratePrefs();
-    return restorePlayerStateFromMap(initialRestored) ?? const PlayerState();
+    return initialState;
+  }
+
+  Future<void> _handleCarPlayMediaId(
+    String mediaId,
+    Map<String, dynamic>? extras,
+  ) async {
+    final playlistId = extras?['playlistId'] as String?;
+    final index = (extras?['index'] as num?)?.toInt() ?? 0;
+    if (playlistId != null) {
+      final pl = ref
+          .read(playlistsProvider)
+          .where((p) => p.id == playlistId)
+          .firstOrNull;
+      if (pl != null && pl.tracks.isNotEmpty) {
+        await playQueue(pl.tracks, startIndex: index, playlistTitle: pl.name);
+        return;
+      }
+    }
+
+    final offlineMatch = ref
+        .read(offlineProvider)
+        .songs
+        .where((s) => s.id == mediaId)
+        .firstOrNull;
+    if (offlineMatch != null) {
+      await playItem(offlineMatch);
+      return;
+    }
+
+    for (final pl in ref.read(playlistsProvider)) {
+      final track = pl.tracks.where((t) => t.id == mediaId).firstOrNull;
+      if (track != null) {
+        await playItem(track);
+        return;
+      }
+    }
+
+    final queueIdx = state.queue.indexWhere((t) => t.id == mediaId);
+    if (queueIdx != -1) {
+      await jumpToIndex(queueIdx);
+    }
+  }
+
+  Future<void> _handleCarPlaySearch(String query) async {
+    final q = query.trim().toLowerCase();
+    final offlineSongs = ref.read(offlineProvider).songs;
+    if (q.isEmpty) {
+      if (offlineSongs.isNotEmpty) {
+        await playQueue(offlineSongs, playlistTitle: 'Offline Library');
+      }
+      return;
+    }
+
+    final offlineMatch = offlineSongs
+        .where(
+          (s) =>
+              s.title.toLowerCase().contains(q) ||
+              s.channel.toLowerCase().contains(q),
+        )
+        .firstOrNull;
+    if (offlineMatch != null) {
+      await playItem(offlineMatch);
+      return;
+    }
+
+    final playlistMatch = ref
+        .read(playlistsProvider)
+        .where((pl) => pl.name.toLowerCase().contains(q))
+        .firstOrNull;
+    if (playlistMatch != null && playlistMatch.tracks.isNotEmpty) {
+      await playQueue(playlistMatch.tracks, playlistTitle: playlistMatch.name);
+      return;
+    }
+
+    try {
+      final results = await ref.read(youtubeSearchServiceProvider).search(
+            query,
+            filter: DiscoverContentFilter.videos,
+            sortOrder: DiscoverSortOrder.relevance,
+          );
+      if (results.isNotEmpty) {
+        await playItem(results.first);
+      }
+    } catch (_) {}
   }
 
   Future<void> _hydratePrefs() async {
@@ -395,6 +508,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   void _persistPlayerState() {
+    ref.read(audioHandlerProvider)?.updateQueueItems(state.queue);
     unawaited(
       ref.read(localStorageServiceProvider).saveLastPlayerState(
             queue: state.queue,
