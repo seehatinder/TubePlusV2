@@ -44,6 +44,14 @@ enum StreamServerPreset {
   render(
     label: 'Render',
     baseUrl: 'https://tubepulsev2be.onrender.com',
+  ),
+  localLan(
+    label: 'Local LAN',
+    baseUrl: 'http://192.168.68.107:8000',
+  ),
+  localhost(
+    label: 'Localhost',
+    baseUrl: 'http://localhost:8000',
   );
 
   const StreamServerPreset({
