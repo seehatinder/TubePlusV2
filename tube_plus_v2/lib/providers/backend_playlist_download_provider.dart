@@ -27,7 +27,7 @@ class BackendPlaylistDownloadNotifier
   BackendPlaylistDownloadState build() {
     _isDisposed = false;
     ref.listen<bool>(
-      playerProvider.select((s) => s.onlineOnlyMode),
+      onlineOnlyModeProvider,
       (_, enabled) {
         if (enabled && state.isVisible) {
           cancelAll();
@@ -55,13 +55,13 @@ class BackendPlaylistDownloadNotifier
   }
 
   Future<void> startPlaylistDownload(String playlistUrl) async {
-    final player = ref.read(playerProvider);
-    if (player.onlineOnlyMode) {
+    if (ref.read(onlineOnlyModeProvider)) {
       ref.read(snackBarNoticeProvider.notifier).show(
             'Downloads are disabled in Online Only mode.',
           );
       return;
     }
+    final player = ref.read(playerProvider);
     final gen = ++_runGeneration;
     final baseUrl = player.streamProxyUrl.trim();
     final preset = player.dataSaverPreset;

@@ -39,6 +39,7 @@ class JustAudioPlaybackService implements AudioPlaybackService {
     this.audioHandler,
     YouTubeStreamResolver? resolver,
     http.Client? httpClient,
+    this.isOnlineOnlyMode,
   })  : _player = player ?? AudioPlayer(),
         _resolver = resolver ?? YouTubeStreamResolver(),
         _http = httpClient ?? http.Client() {
@@ -79,6 +80,7 @@ class JustAudioPlaybackService implements AudioPlaybackService {
   final TubePulseAudioHandler? audioHandler;
   final YouTubeStreamResolver _resolver;
   final http.Client _http;
+  final bool Function()? isOnlineOnlyMode;
 
   final _playingController = StreamController<bool>.broadcast();
   final _bufferingController = StreamController<bool>.broadcast();
@@ -130,6 +132,11 @@ class JustAudioPlaybackService implements AudioPlaybackService {
     String streamProxyBaseUrl = '',
     Uri? overrideStreamUri,
   }) async {
+    if (isOnlineOnlyMode?.call() == true) {
+      throw StateError(
+        'Custom/external streaming servers are blocked in Online Only mode.',
+      );
+    }
     audioHandler?.setCurrentTrack(item);
 
     if (overrideStreamUri != null) {

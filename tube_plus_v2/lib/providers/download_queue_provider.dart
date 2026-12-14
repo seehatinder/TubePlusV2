@@ -46,7 +46,7 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     bool promoteToActive = false,
   }) async {
     if (track.isPlaylist) return null;
-    if (ref.read(playerProvider).onlineOnlyMode) {
+    if (ref.read(onlineOnlyModeProvider)) {
       ref.read(snackBarNoticeProvider.notifier).show(
             'Downloads are disabled in Online Only mode.',
           );

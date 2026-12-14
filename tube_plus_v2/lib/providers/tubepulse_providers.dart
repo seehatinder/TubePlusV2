@@ -462,10 +462,18 @@ class PlayerNotifier extends Notifier<PlayerState> {
       _activeProgressiveDownload?.cancel();
     });
 
+    final onlineOnly = ref.read(onlineOnlyModeProvider);
+    ref.listen<bool>(onlineOnlyModeProvider, (_, next) {
+      if (state.onlineOnlyMode != next) {
+        state = state.copyWith(onlineOnlyMode: next);
+      }
+    });
+
     final initialRestored =
         _clearedInSession ? null : ref.read(initialLastPlayerStateProvider);
     final initialState =
-        restorePlayerStateFromMap(initialRestored) ?? const PlayerState();
+        (restorePlayerStateFromMap(initialRestored) ?? const PlayerState())
+            .copyWith(onlineOnlyMode: onlineOnly);
     if (handler != null && initialState.queue.isNotEmpty) {
       handler.updateQueueItems(
         initialState.queue,
@@ -566,7 +574,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final preset = await storage.loadDataSaverPreset();
     final skipThumbs = await storage.loadSkipThumbnails();
     final streamProxy = await storage.loadStreamProxyUrl();
-    final onlineOnly = await storage.loadOnlineOnlyMode();
     final apiKey = await storage.loadYoutubeApiKey();
     final last = await storage.loadLastPlayerState();
     if (!ref.mounted) return;
@@ -580,7 +587,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
       dataSaverPreset: preset,
       skipThumbnails: skipThumbs,
       streamProxyUrl: streamProxy,
-      onlineOnlyMode: onlineOnly,
       youtubeApiKey: apiKey,
       queue: restored?.queue,
       currentIndex: restored?.currentIndex,
@@ -1226,7 +1232,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> setOnlineOnlyMode(bool enabled) async {
     state = state.copyWith(onlineOnlyMode: enabled);
-    await ref.read(localStorageServiceProvider).saveOnlineOnlyMode(enabled);
+    await ref.read(onlineOnlyModeProvider.notifier).setEnabled(enabled);
     if (enabled) {
       final activeProg = _activeProgressiveDownload;
       _activeProgressiveDownload = null;
@@ -1555,7 +1561,7 @@ class OfflineNotifier extends Notifier<OfflineState> {
     YouTubeItem item, {
     bool promoteToActive = false,
   }) {
-    if (ref.read(playerProvider).onlineOnlyMode) {
+    if (ref.read(onlineOnlyModeProvider)) {
       return Future.value(null);
     }
     return ref
@@ -1568,7 +1574,7 @@ class OfflineNotifier extends Notifier<OfflineState> {
     bool silentStart = false,
   }) async {
     if (item.isPlaylist) return null;
-    if (ref.read(playerProvider).onlineOnlyMode) {
+    if (ref.read(onlineOnlyModeProvider)) {
       if (!silentStart) {
         ref.read(snackBarNoticeProvider.notifier).show(
               'Downloads are disabled in Online Only mode.',
@@ -2151,19 +2157,44 @@ PlayerState? restorePlayerStateFromMap(
 
 final audioHandlerProvider = Provider<TubePulseAudioHandler?>((ref) => null);
 
+class OnlineOnlyModeNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    _hydrate();
+    return true;
+  }
+
+  Future<void> _hydrate() async {
+    final value =
+        await ref.read(localStorageServiceProvider).loadOnlineOnlyMode();
+    if (!ref.mounted) return;
+    state = value;
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    await ref.read(localStorageServiceProvider).saveOnlineOnlyMode(enabled);
+  }
+}
+
+final onlineOnlyModeProvider = NotifierProvider<OnlineOnlyModeNotifier, bool>(
+  OnlineOnlyModeNotifier.new,
+);
+
 final audioPlaybackServiceProvider = Provider<AudioPlaybackService>((ref) {
   final sharedPlayer = ref.watch(sharedAudioPlayerProvider);
   final handler = ref.watch(audioHandlerProvider);
   final service = JustAudioPlaybackService(
     player: sharedPlayer,
     audioHandler: handler,
+    isOnlineOnlyMode: () => ref.read(onlineOnlyModeProvider),
   );
   ref.onDispose(service.dispose);
   return service;
 });
 
 final youtubeSearchServiceProvider = Provider<YouTubeSearchService>((ref) {
-  final onlineOnly = ref.watch(playerProvider.select((s) => s.onlineOnlyMode));
+  final onlineOnly = ref.watch(onlineOnlyModeProvider);
   final apiKey = ref.watch(playerProvider.select((s) => s.youtubeApiKey));
   final service = (onlineOnly && apiKey.trim().isNotEmpty)
       ? YouTubeDataApiSearchService(apiKey: apiKey.trim())
