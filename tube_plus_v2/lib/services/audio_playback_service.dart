@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/services/background_audio_handler.dart';
+import 'package:tube_plus_v2/services/online_stream_relay.dart';
 import 'package:tube_plus_v2/services/youtube_stream_resolver.dart';
 import 'package:tube_plus_v2/utils/app_logger.dart';
 
@@ -81,6 +82,15 @@ class JustAudioPlaybackService implements AudioPlaybackService {
   final YouTubeStreamResolver _resolver;
   final http.Client _http;
   final bool Function()? isOnlineOnlyMode;
+  OnlineStreamRelayHandle? _activeRelay;
+
+  Future<void> _closeRelay() async {
+    final relay = _activeRelay;
+    _activeRelay = null;
+    if (relay != null) {
+      await relay.close();
+    }
+  }
 
   final _playingController = StreamController<bool>.broadcast();
   final _bufferingController = StreamController<bool>.broadcast();
@@ -132,11 +142,13 @@ class JustAudioPlaybackService implements AudioPlaybackService {
     String streamProxyBaseUrl = '',
     Uri? overrideStreamUri,
   }) async {
-    if (isOnlineOnlyMode?.call() == true) {
+    if (isOnlineOnlyMode?.call() == true &&
+        streamProxyBaseUrl.trim().isNotEmpty) {
       throw StateError(
         'Custom/external streaming servers are blocked in Online Only mode.',
       );
     }
+    await _closeRelay();
     audioHandler?.setCurrentTrack(item);
 
     if (overrideStreamUri != null) {
@@ -183,13 +195,37 @@ class JustAudioPlaybackService implements AudioPlaybackService {
 
       if (streamProxyBaseUrl.trim().isNotEmpty) {
         await _warmBackendStream(resolved.audioUrl);
-      }
-      await _player.setAudioSource(
-        AudioSource.uri(
-          resolved.audioUrl,
+        await _player.setAudioSource(
+          AudioSource.uri(
+            resolved.audioUrl,
+            headers: resolved.audioHeaders,
+          ),
+        );
+      } else if (!resolved.audioUrl.path.endsWith('.m3u8')) {
+        final relay = await startOnlineStreamRelay(
+          sourceUri: resolved.audioUrl,
           headers: resolved.audioHeaders,
-        ),
-      );
+          totalBytes: resolved.audioSizeBytes,
+        );
+        if (relay != null) {
+          _activeRelay = relay;
+          await _player.setAudioSource(AudioSource.uri(relay.playUri));
+        } else {
+          await _player.setAudioSource(
+            AudioSource.uri(
+              resolved.audioUrl,
+              headers: resolved.audioHeaders,
+            ),
+          );
+        }
+      } else {
+        await _player.setAudioSource(
+          AudioSource.uri(
+            resolved.audioUrl,
+            headers: resolved.audioHeaders,
+          ),
+        );
+      }
       if (resolved.audioSizeBytes > 0) {
         _rxBytesController.add(resolved.audioSizeBytes);
       }
@@ -257,6 +293,7 @@ class JustAudioPlaybackService implements AudioPlaybackService {
 
   @override
   Future<void> stop() async {
+    await _closeRelay();
     await _player.stop();
     await _player.seek(Duration.zero);
     _positionController.add(Duration.zero);
@@ -407,6 +444,7 @@ class JustAudioPlaybackService implements AudioPlaybackService {
 
   @override
   void dispose() {
+    unawaited(_closeRelay());
     _playbackEventSub?.cancel();
     _playerSub?.cancel();
     _durationSub?.cancel();

@@ -43,6 +43,23 @@ class YouTubeStreamResolver {
   static const _playerEndpoint =
       'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 
+  static const _androidVrClient = _InnertubeClientConfig(
+    name: 'ANDROID_VR',
+    userAgent:
+        'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    clientPayload: {
+      'clientName': 'ANDROID_VR',
+      'clientVersion': '1.60.19',
+      'deviceMake': 'Oculus',
+      'deviceModel': 'Quest 3',
+      'androidSdkVersion': 32,
+      'osName': 'Android',
+      'osVersion': '12L',
+      'hl': 'en',
+      'gl': 'US',
+    },
+  );
+
   static const _iosClient = _InnertubeClientConfig(
     name: 'IOS',
     userAgent:
@@ -108,10 +125,44 @@ class YouTubeStreamResolver {
       );
     }
 
+    final vrData = await _fetchPlayer(_androidVrClient, videoId);
     final iosData = await _fetchPlayer(_iosClient, videoId);
     final androidData = await _fetchPlayer(_androidClient, videoId);
 
-    // 1. HLS manifest (live streams & full HLS VODs)
+    // 1. Direct non-PO-token audio/mp4 streams (prefer ANDROID_VR -> IOS -> ANDROID)
+    final audioCandidates = <_FormatEntry>[
+      ..._extractFormats(
+        vrData,
+        'adaptiveFormats',
+        _androidVrClient.userAgent,
+      ).where((f) => f.mimeType.startsWith('audio/mp4')),
+      ..._extractFormats(iosData, 'adaptiveFormats', _iosClient.userAgent)
+          .where((f) => f.mimeType.startsWith('audio/mp4')),
+      ..._extractFormats(
+        androidData,
+        'adaptiveFormats',
+        _androidClient.userAgent,
+      ).where((f) => f.mimeType.startsWith('audio/mp4')),
+    ];
+    audioCandidates.sort((a, b) => a.bitrate.compareTo(b.bitrate));
+
+    if (audioCandidates.isNotEmpty) {
+      final ordered = preset == DataSaverPreset.maxAudioSaver
+          ? audioCandidates
+          : audioCandidates.reversed.toList();
+      for (final candidate in ordered.take(4)) {
+        if (await _probeDirectStream(candidate)) {
+          return ResolvedMediaStream(
+            audioUrl: Uri.parse(candidate.url),
+            audioHeaders: {'User-Agent': candidate.userAgent},
+            audioSizeBytes: candidate.contentLength,
+            videoId: videoId,
+          );
+        }
+      }
+    }
+
+    // 2. HLS manifest (live streams & HLS VODs)
     final iosHls = iosData?['streamingData']?['hlsManifestUrl'] as String?;
     if (iosHls != null && iosHls.isNotEmpty) {
       final hlsUri = Uri.parse(iosHls);
@@ -139,36 +190,9 @@ class YouTubeStreamResolver {
       }
     }
 
-    // 2. Direct non-PO-token audio/mp4 streams
-    final audioCandidates = <_FormatEntry>[
-      ..._extractFormats(iosData, 'adaptiveFormats', _iosClient.userAgent)
-          .where((f) => f.mimeType.startsWith('audio/mp4')),
-      ..._extractFormats(
-        androidData,
-        'adaptiveFormats',
-        _androidClient.userAgent,
-      ).where((f) => f.mimeType.startsWith('audio/mp4')),
-    ];
-    audioCandidates.sort((a, b) => a.bitrate.compareTo(b.bitrate));
-
-    if (audioCandidates.isNotEmpty) {
-      final ordered = preset == DataSaverPreset.maxAudioSaver
-          ? audioCandidates
-          : audioCandidates.reversed.toList();
-      for (final candidate in ordered.take(2)) {
-        if (await _probeDirectStream(candidate)) {
-          return ResolvedMediaStream(
-            audioUrl: Uri.parse(candidate.url),
-            audioHeaders: {'User-Agent': candidate.userAgent},
-            audioSizeBytes: candidate.contentLength,
-            videoId: videoId,
-          );
-        }
-      }
-    }
-
     // 3. Muxed MP4 fallback (itag 18)
     final muxedCandidates = <_FormatEntry>[
+      ..._extractFormats(vrData, 'formats', _androidVrClient.userAgent),
       ..._extractFormats(androidData, 'formats', _androidClient.userAgent),
       ..._extractFormats(iosData, 'formats', _iosClient.userAgent),
     ];
@@ -184,16 +208,37 @@ class YouTubeStreamResolver {
     }
 
     throw StateError(
-      'Stream requires Audio Stream Backend URL (configure in Usage) or open in YouTube.',
+      'Direct YouTube audio stream is restricted (HTTP 403) for this track. '
+      'Turn off Online Only to stream via your server.',
     );
   }
 
-  Future<bool> _probeHls(Uri uri, Map<String, String> headers) async {
+  Future<bool> _probeHls(
+    Uri uri,
+    Map<String, String> headers, {
+    int depth = 0,
+  }) async {
     try {
       final res = await _http.get(uri, headers: headers);
-      return res.statusCode >= 200 &&
-          res.statusCode < 300 &&
-          res.body.contains('#EXTM3U');
+      if (res.statusCode < 200 ||
+          res.statusCode >= 300 ||
+          !res.body.contains('#EXTM3U')) {
+        return false;
+      }
+      final firstUrlLine = res.body
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty && !l.startsWith('#'))
+          .firstOrNull;
+      if (firstUrlLine == null) return true;
+      final subUri = uri.resolve(firstUrlLine);
+      if (depth == 0 && subUri.path.endsWith('.m3u8')) {
+        return await _probeHls(subUri, headers, depth: 1);
+      }
+      final req = http.Request('GET', subUri)..headers.addAll(headers);
+      final subRes = await _http.send(req);
+      await subRes.stream.drain<void>();
+      return subRes.statusCode >= 200 && subRes.statusCode < 300;
     } catch (e, s) {
       AppLogger.error('YouTubeStream', 'HLS probe exception', e, s);
       return false;
@@ -202,14 +247,24 @@ class YouTubeStreamResolver {
 
   Future<bool> _probeDirectStream(_FormatEntry entry) async {
     try {
-      final probeStart = entry.contentLength > 300000 ? 262144 : 0;
-      final probeEnd = probeStart + 1023;
-      final req = http.Request('GET', Uri.parse(entry.url))
-        ..headers['User-Agent'] = entry.userAgent
-        ..headers['Range'] = 'bytes=$probeStart-$probeEnd';
-      final res = await _http.send(req);
-      await res.stream.drain<void>();
-      return res.statusCode == 200 || res.statusCode == 206;
+      final headers = {'User-Agent': entry.userAgent};
+      final req1 = http.Request('GET', Uri.parse(entry.url))
+        ..headers.addAll(headers)
+        ..headers['Range'] = 'bytes=0-1023';
+      final res1 = await _http.send(req1);
+      await res1.stream.drain<void>();
+      if (res1.statusCode != 200 && res1.statusCode != 206) {
+        return false;
+      }
+      if (entry.contentLength > 100000) {
+        final req2 = http.Request('GET', Uri.parse(entry.url))
+          ..headers.addAll(headers)
+          ..headers['Range'] = 'bytes=65536-66559';
+        final res2 = await _http.send(req2);
+        await res2.stream.drain<void>();
+        return res2.statusCode == 200 || res2.statusCode == 206;
+      }
+      return true;
     } catch (e, s) {
       AppLogger.error('YouTubeStream', 'Direct stream probe exception', e, s);
       return false;

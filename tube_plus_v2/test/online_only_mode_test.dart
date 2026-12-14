@@ -16,6 +16,7 @@ import 'package:tube_plus_v2/services/youtube_stream_resolver.dart';
 class _TrackingAudioService implements AudioPlaybackService {
   int playItemCalls = 0;
   int stopCalls = 0;
+  final List<String> proxyUrlsPassed = [];
 
   @override
   Stream<bool> get playingStream => const Stream.empty();
@@ -40,6 +41,7 @@ class _TrackingAudioService implements AudioPlaybackService {
     Uri? overrideStreamUri,
   }) async {
     playItemCalls++;
+    proxyUrlsPassed.add(streamProxyBaseUrl);
     return null;
   }
 
@@ -191,7 +193,7 @@ void main() {
   });
 
   test(
-      'Online Only playback uses OfficialYouTubePlayerBridge and blocks custom streaming servers',
+      'Online Only playback plays audio-only without custom streaming servers or saving offline',
       () async {
     final trackingAudio = _TrackingAudioService();
     final container = ProviderContainer(
@@ -201,16 +203,7 @@ void main() {
     );
     addTearDown(container.dispose);
 
-    final loadedIds = <String>[];
-    final bridge = OfficialYouTubePlayerBridge(
-      loadVideo: (id) async => loadedIds.add(id),
-      play: () async {},
-      pause: () async {},
-      seekToSeconds: (_) async {},
-    );
-
     final notifier = container.read(playerProvider.notifier);
-    notifier.registerOfficialPlayerBridge(bridge);
     await notifier.setYoutubeApiKey('AIza-valid-key');
     await notifier.setOnlineOnlyMode(true);
 
@@ -223,8 +216,9 @@ void main() {
     );
     await notifier.playItem(track);
 
-    expect(trackingAudio.playItemCalls, 0);
-    expect(trackingAudio.stopCalls, greaterThanOrEqualTo(1));
-    expect(loadedIds, ['dQw4w9WgXcQ']);
+    expect(trackingAudio.playItemCalls, 1);
+    expect(trackingAudio.proxyUrlsPassed, ['']);
+    expect(container.read(offlineProvider).songs, isEmpty);
+    expect(container.read(downloadQueueProvider).currentDownload, isNull);
   });
 }

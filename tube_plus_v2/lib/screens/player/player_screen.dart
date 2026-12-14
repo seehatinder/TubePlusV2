@@ -6,7 +6,6 @@ import 'package:tube_plus_v2/models/tubepulse_models.dart';
 import 'package:tube_plus_v2/providers/tubepulse_providers.dart';
 import 'package:tube_plus_v2/screens/discover/widgets/add_to_playlist_dialog.dart';
 import 'package:tube_plus_v2/widgets/category_picker.dart';
-import 'package:tube_plus_v2/widgets/official_youtube_player_panel.dart';
 import 'package:tube_plus_v2/widgets/reorder_proxy.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -77,7 +76,7 @@ class PlayerScreen extends ConsumerWidget {
                       Expanded(
                         child: Text(
                           player.onlineOnlyMode
-                              ? 'ONLINE ONLY · OFFICIAL YOUTUBE PLAYER'
+                              ? 'ONLINE ONLY · AUDIO ONLY · BACKGROUND PLAYBACK'
                               : track.isOffline
                                   ? 'OFFLINE PLAYBACK · 0 DATA USED'
                                   : track.isDirectUrl
@@ -206,26 +205,22 @@ class PlayerScreen extends ConsumerWidget {
         ],
 
         // Audio Studio Stage Card
-        if (player.onlineOnlyMode)
-          OfficialYouTubePlayerPanel(
-            videoId: track.id,
-            autoPlay: player.isPlaying,
-          )
-        else
-          _AudioStudioStageCard(
-            track: track,
-            isPlaying: player.isPlaying,
-            isBuffering: player.isBuffering,
-            skipThumbnails: player.skipThumbnails,
-            sessionBytesLabel: sessionBytesLabel,
-            preset: player.dataSaverPreset,
-            serverLabel: (track.isOffline || track.isDirectUrl)
-                ? null
-                : activeServer.label,
-            isDownloading: isTrackDownloading,
-            downloadProgress: trackDownloadProgress,
-            isSavedOffline: isTrackSavedOffline,
-          ),
+        _AudioStudioStageCard(
+          track: track,
+          isPlaying: player.isPlaying,
+          isBuffering: player.isBuffering,
+          skipThumbnails: player.skipThumbnails,
+          sessionBytesLabel: sessionBytesLabel,
+          preset: player.dataSaverPreset,
+          serverLabel: player.onlineOnlyMode
+              ? 'Online Only (Audio)'
+              : (track.isOffline || track.isDirectUrl)
+                  ? null
+                  : activeServer.label,
+          isDownloading: isTrackDownloading,
+          downloadProgress: trackDownloadProgress,
+          isSavedOffline: isTrackSavedOffline,
+        ),
         const SizedBox(height: 14),
 
         // Track Info & Transport Controls Card

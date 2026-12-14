@@ -852,14 +852,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
       return;
     }
 
-    // In Online Only mode, strictly use the official YouTube IFrame Player
-    // and completely block all custom/external streaming server requests.
+    // In Online Only mode, play audio-only directly via just_audio + audio_service
+    // (keeping background playback working) with streamProxyBaseUrl: '' so all
+    // custom/external streaming servers are completely blocked and nothing is
+    // saved offline.
     if (state.onlineOnlyMode) {
-      _hasLoadedAudioSource = false;
-      await ref.read(audioPlaybackServiceProvider).stop();
-      audioHandler?.setSwitchingTrack(false);
       if (track.isPlaylist || track.id.trim().isEmpty) {
-        const msg = 'Unable to play this item with the Official YouTube Player.';
+        const msg = 'Unable to play this item in Online Only mode.';
         state = state.copyWith(
           isBuffering: false,
           isPlaying: false,
@@ -868,17 +867,32 @@ class PlayerNotifier extends Notifier<PlayerState> {
         ref.read(snackBarNoticeProvider.notifier).show(msg);
         return;
       }
-      state = state.copyWith(
-        isBuffering: true,
-        isPlaying: true,
-        position: Duration.zero,
-        duration: Duration.zero,
-        progress: 0.0,
-        clearError: true,
-      );
+      ref.read(usageProvider.notifier).recordTrackPlayed(isAudioOnly: true);
       _persistPlayerState();
-      if (_officialPlayerBridge != null) {
-        await _officialPlayerBridge!.loadVideo(track.id);
+      try {
+        state = state.copyWith(isBuffering: false, isPlaying: true);
+        await ref.read(audioPlaybackServiceProvider).playItem(
+              track,
+              preset: state.dataSaverPreset,
+              streamProxyBaseUrl: '',
+            );
+        _hasLoadedAudioSource = true;
+        audioHandler?.setSwitchingTrack(false);
+      } catch (e, s) {
+        _hasLoadedAudioSource = false;
+        audioHandler?.setSwitchingTrack(false);
+        AppLogger.error(
+          'PlayerNotifier',
+          'Online Only playback failed for "${track.title}" (${track.id})',
+          e,
+          s,
+        );
+        state = state.copyWith(
+          isBuffering: false,
+          isPlaying: false,
+          errorMessage: e.toString(),
+        );
+        ref.read(snackBarNoticeProvider.notifier).show('Playback error: $e');
       }
       return;
     }
@@ -996,19 +1010,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> togglePlayPause() async {
     if (state.queue.isEmpty) return;
-    if (state.onlineOnlyMode) {
-      final bridge = _officialPlayerBridge;
-      if (bridge == null) return;
-      if (state.isPlaying) {
-        state = state.copyWith(isPlaying: false);
-        await bridge.pause();
-      } else {
-        state = state.copyWith(isPlaying: true);
-        await bridge.play();
-      }
-      _persistPlayerState();
-      return;
-    }
     final service = ref.read(audioPlaybackServiceProvider);
     try {
       if (state.isPlaying) {
@@ -1064,14 +1065,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Future<void> seekRatio(double ratio) async {
     final clamped = ratio.clamp(0.0, 1.0);
     state = state.copyWith(progress: clamped);
-    if (state.onlineOnlyMode) {
-      final totalSeconds = state.duration.inMilliseconds / 1000.0;
-      if (_officialPlayerBridge != null && totalSeconds > 0) {
-        await _officialPlayerBridge!.seekToSeconds(totalSeconds * clamped);
-      }
-      _persistPlayerState();
-      return;
-    }
     await ref.read(audioPlaybackServiceProvider).seekRatio(clamped);
     _persistPlayerState();
   }
