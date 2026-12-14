@@ -1231,9 +1231,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> setOnlineOnlyMode(bool enabled) async {
+    final wasPlaying = state.isPlaying;
     state = state.copyWith(onlineOnlyMode: enabled);
     await ref.read(onlineOnlyModeProvider.notifier).setEnabled(enabled);
     if (enabled) {
+      _hasLoadedAudioSource = false;
       final activeProg = _activeProgressiveDownload;
       _activeProgressiveDownload = null;
       if (activeProg != null) {
@@ -1241,6 +1243,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
       }
       await ref.read(audioPlaybackServiceProvider).stop();
       unawaited(ref.read(downloadQueueProvider.notifier).clearAllForOnlineOnly());
+    } else {
+      _hasLoadedAudioSource = false;
+      if (wasPlaying && state.currentTrack != null) {
+        unawaited(_startTrack(state.currentTrack!));
+      } else {
+        state = state.copyWith(isPlaying: false, isBuffering: false);
+      }
     }
     ref.read(snackBarNoticeProvider.notifier).show(
           enabled
