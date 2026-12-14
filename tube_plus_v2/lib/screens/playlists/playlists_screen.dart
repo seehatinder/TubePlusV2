@@ -78,6 +78,9 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
     final offlineSongs = ref.watch(offlineProvider).songs;
     final offlineIds = offlineSongs.map((s) => s.id).toSet();
     final skipThumbnails = ref.watch(playerProvider).skipThumbnails;
+    final onlineOnlyMode = ref.watch(
+      playerProvider.select((s) => s.onlineOnlyMode),
+    );
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -291,7 +294,9 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                               pl,
                               offlineIds: offlineIds,
                             ),
-                            onDownload: () => _downloadPlaylist(context, ref, pl),
+                            onDownload: onlineOnlyMode
+                                ? null
+                                : () => _downloadPlaylist(context, ref, pl),
                           ),
                         ),
                       );
@@ -395,7 +400,7 @@ class _PlaylistCard extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onShare;
   final VoidCallback onDelete;
-  final VoidCallback onDownload;
+  final VoidCallback? onDownload;
 
   String _effectiveThumb(YouTubeItem item) {
     final raw = item.thumbnailUrl.trim();
@@ -575,7 +580,9 @@ class _PlaylistCard extends StatelessWidget {
                             ),
                             IconButton(
                               onPressed: onDownload,
-                              tooltip: 'Download Playlist',
+                              tooltip: onDownload == null
+                                  ? 'Downloads disabled in Online Only mode'
+                                  : 'Download Playlist',
                               padding: EdgeInsets.zero,
                               visualDensity: VisualDensity.compact,
                               constraints: const BoxConstraints(
@@ -585,7 +592,10 @@ class _PlaylistCard extends StatelessWidget {
                               icon: Icon(
                                 Icons.download_for_offline_outlined,
                                 size: 20,
-                                color: colorScheme.secondary,
+                                color: onDownload == null
+                                    ? colorScheme.onSurfaceVariant
+                                        .withValues(alpha: 0.4)
+                                    : colorScheme.secondary,
                               ),
                             ),
                           ],
@@ -653,6 +663,9 @@ class _PlaylistDetailView extends ConsumerWidget {
             s.queuedSongs.isNotEmpty ||
             s.completedOrFailedSongs.isNotEmpty,
       ),
+    );
+    final onlineOnlyMode = ref.watch(
+      playerProvider.select((s) => s.onlineOnlyMode),
     );
 
     return CustomScrollView(
@@ -771,7 +784,7 @@ class _PlaylistDetailView extends ConsumerWidget {
             const SizedBox(width: 10),
             Expanded(
               child: FilledButton.tonalIcon(
-                onPressed: playlist.tracks.isEmpty
+                onPressed: (playlist.tracks.isEmpty || onlineOnlyMode)
                     ? null
                     : () => _downloadPlaylist(context, ref, playlist),
                 style: FilledButton.styleFrom(

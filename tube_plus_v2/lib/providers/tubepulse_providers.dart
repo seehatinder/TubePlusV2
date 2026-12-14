@@ -28,6 +28,23 @@ class SnackBarNotice {
   final bool showOfflineAction;
 }
 
+/// Bridge registered by the active Official YouTube IFrame Player widget so
+/// [PlayerNotifier] can drive playback in Online Only mode without contacting
+/// any external/custom streaming servers.
+class OfficialYouTubePlayerBridge {
+  const OfficialYouTubePlayerBridge({
+    required this.loadVideo,
+    required this.play,
+    required this.pause,
+    required this.seekToSeconds,
+  });
+
+  final Future<void> Function(String videoId) loadVideo;
+  final Future<void> Function() play;
+  final Future<void> Function() pause;
+  final Future<void> Function(double seconds) seekToSeconds;
+}
+
 class PlayerState {
   const PlayerState({
     this.queue = const [],
@@ -45,6 +62,8 @@ class PlayerState {
     this.errorMessage,
     this.activePlaylistTitle,
     this.streamProxyUrl = LocalStorageService.defaultStreamProxyUrl,
+    this.onlineOnlyMode = true,
+    this.youtubeApiKey = LocalStorageService.defaultYoutubeApiKey,
   });
 
   final List<YouTubeItem> queue;
@@ -62,6 +81,8 @@ class PlayerState {
   final String? errorMessage;
   final String? activePlaylistTitle;
   final String streamProxyUrl;
+  final bool onlineOnlyMode;
+  final String youtubeApiKey;
 
   YouTubeItem? get currentTrack =>
       queue.isNotEmpty && currentIndex >= 0 && currentIndex < queue.length
@@ -86,6 +107,8 @@ class PlayerState {
     String? activePlaylistTitle,
     bool clearPlaylistTitle = false,
     String? streamProxyUrl,
+    bool? onlineOnlyMode,
+    String? youtubeApiKey,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -106,6 +129,8 @@ class PlayerState {
           ? null
           : (activePlaylistTitle ?? this.activePlaylistTitle),
       streamProxyUrl: streamProxyUrl ?? this.streamProxyUrl,
+      onlineOnlyMode: onlineOnlyMode ?? this.onlineOnlyMode,
+      youtubeApiKey: youtubeApiKey ?? this.youtubeApiKey,
     );
   }
 }
@@ -293,6 +318,58 @@ class PlayerNotifier extends Notifier<PlayerState> {
   bool _hasLoadedAudioSource = false;
   bool _clearedInSession = false;
   DateTime _lastPersistedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  OfficialYouTubePlayerBridge? _officialPlayerBridge;
+
+  void registerOfficialPlayerBridge(OfficialYouTubePlayerBridge bridge) {
+    _officialPlayerBridge = bridge;
+  }
+
+  void unregisterOfficialPlayerBridge(OfficialYouTubePlayerBridge bridge) {
+    if (identical(_officialPlayerBridge, bridge)) {
+      _officialPlayerBridge = null;
+    }
+  }
+
+  void syncOfficialPlayerState({
+    bool? isPlaying,
+    bool? isBuffering,
+    Duration? position,
+    Duration? duration,
+  }) {
+    if (!state.onlineOnlyMode) return;
+    final nextDuration = duration ?? state.duration;
+    final nextPosition = position ?? state.position;
+    final nextProgress = nextDuration.inMilliseconds > 0
+        ? (nextPosition.inMilliseconds / nextDuration.inMilliseconds)
+            .clamp(0.0, 1.0)
+        : state.progress;
+    state = state.copyWith(
+      isPlaying: isPlaying ?? state.isPlaying,
+      isBuffering: isBuffering ?? state.isBuffering,
+      position: nextPosition,
+      duration: nextDuration,
+      progress: nextProgress,
+    );
+  }
+
+  void handleOfficialPlayerEnded() {
+    if (!state.onlineOnlyMode) return;
+    if (state.repeatMode == QueueRepeatMode.one && state.currentTrack != null) {
+      unawaited(_startTrack(state.currentTrack!));
+    } else {
+      unawaited(skipNext());
+    }
+  }
+
+  void reportOfficialPlayerError(String message) {
+    if (!state.onlineOnlyMode) return;
+    state = state.copyWith(
+      isPlaying: false,
+      isBuffering: false,
+      errorMessage: message,
+    );
+    ref.read(snackBarNoticeProvider.notifier).show(message);
+  }
 
   @override
   PlayerState build() {
@@ -489,7 +566,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final preset = await storage.loadDataSaverPreset();
     final skipThumbs = await storage.loadSkipThumbnails();
     final streamProxy = await storage.loadStreamProxyUrl();
+    final onlineOnly = await storage.loadOnlineOnlyMode();
+    final apiKey = await storage.loadYoutubeApiKey();
     final last = await storage.loadLastPlayerState();
+    if (!ref.mounted) return;
 
     final offlineSongs = ref.read(offlineProvider).songs;
     final restored = (!_clearedInSession && state.queue.isEmpty && last != null)
@@ -500,6 +580,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
       dataSaverPreset: preset,
       skipThumbnails: skipThumbs,
       streamProxyUrl: streamProxy,
+      onlineOnlyMode: onlineOnly,
+      youtubeApiKey: apiKey,
       queue: restored?.queue,
       currentIndex: restored?.currentIndex,
       position: restored?.position,
@@ -573,48 +655,64 @@ class PlayerNotifier extends Notifier<PlayerState> {
       try {
         var tracks = const <YouTubeItem>[];
         Object? directError;
-        try {
-          tracks = await service.fetchPlaylistTracks(item.id);
-        } catch (e, s) {
-          directError = e;
-          AppLogger.error(
-            'PlayerNotifier',
-            'Direct playlist browse failed for "$displayTitle" (${item.id}), trying backend /playlist',
-            e,
-            s,
-          );
-        }
-
-        if (tracks.isEmpty && state.streamProxyUrl.trim().isNotEmpty) {
-          try {
-            final backend = await BackendPlaylistService().fetchPlaylistMetadata(
-              baseUrl: state.streamProxyUrl.trim(),
-              playlistUrl: 'https://www.youtube.com/playlist?list=${item.id}',
-              preset: state.dataSaverPreset,
+        if (state.onlineOnlyMode) {
+          final apiKey = state.youtubeApiKey.trim();
+          if (apiKey.isEmpty) {
+            throw StateError(
+              'YouTube API key is missing. Add one in Usage & Settings.',
             );
-            tracks = [
-              for (final t in backend.tracks)
-                YouTubeItem(
-                  id: t.videoId,
-                  title: t.title,
-                  channel: t.artist,
-                  thumbnailUrl: 'https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg',
-                  publishedAt: DateTime.now(),
-                  durationLabel: t.formattedDuration,
-                ),
-            ];
+          }
+          final apiSearch = YouTubeDataApiSearchService(apiKey: apiKey);
+          try {
+            tracks = await apiSearch.fetchPlaylistTracks(item.id);
+          } finally {
+            apiSearch.dispose();
+          }
+        } else {
+          try {
+            tracks = await service.fetchPlaylistTracks(item.id);
           } catch (e, s) {
+            directError = e;
             AppLogger.error(
               'PlayerNotifier',
-              'Backend /playlist fallback failed for "$displayTitle" (${item.id})',
+              'Direct playlist browse failed for "$displayTitle" (${item.id}), trying backend /playlist',
               e,
               s,
             );
-            if (directError != null) rethrow;
-            rethrow;
           }
-        } else if (tracks.isEmpty && directError != null) {
-          throw directError;
+
+          if (tracks.isEmpty && state.streamProxyUrl.trim().isNotEmpty) {
+            try {
+              final backend = await BackendPlaylistService().fetchPlaylistMetadata(
+                baseUrl: state.streamProxyUrl.trim(),
+                playlistUrl: 'https://www.youtube.com/playlist?list=${item.id}',
+                preset: state.dataSaverPreset,
+              );
+              tracks = [
+                for (final t in backend.tracks)
+                  YouTubeItem(
+                    id: t.videoId,
+                    title: t.title,
+                    channel: t.artist,
+                    thumbnailUrl:
+                        'https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg',
+                    publishedAt: DateTime.now(),
+                    durationLabel: t.formattedDuration,
+                  ),
+              ];
+            } catch (e, s) {
+              AppLogger.error(
+                'PlayerNotifier',
+                'Backend /playlist fallback failed for "$displayTitle" (${item.id})',
+                e,
+                s,
+              );
+              if (directError != null) rethrow;
+              rethrow;
+            }
+          } else if (tracks.isEmpty && directError != null) {
+            throw directError;
+          }
         }
 
         if (tracks.isEmpty) {
@@ -748,6 +846,37 @@ class PlayerNotifier extends Notifier<PlayerState> {
       return;
     }
 
+    // In Online Only mode, strictly use the official YouTube IFrame Player
+    // and completely block all custom/external streaming server requests.
+    if (state.onlineOnlyMode) {
+      _hasLoadedAudioSource = false;
+      await ref.read(audioPlaybackServiceProvider).stop();
+      audioHandler?.setSwitchingTrack(false);
+      if (track.isPlaylist || track.id.trim().isEmpty) {
+        const msg = 'Unable to play this item with the Official YouTube Player.';
+        state = state.copyWith(
+          isBuffering: false,
+          isPlaying: false,
+          errorMessage: msg,
+        );
+        ref.read(snackBarNoticeProvider.notifier).show(msg);
+        return;
+      }
+      state = state.copyWith(
+        isBuffering: true,
+        isPlaying: true,
+        position: Duration.zero,
+        duration: Duration.zero,
+        progress: 0.0,
+        clearError: true,
+      );
+      _persistPlayerState();
+      if (_officialPlayerBridge != null) {
+        await _officialPlayerBridge!.loadVideo(track.id);
+      }
+      return;
+    }
+
     final offlineMatch =
         ref.read(offlineProvider).songs.where((s) => s.id == track.id).firstOrNull;
     var effectiveTrack = offlineMatch ?? track;
@@ -765,7 +894,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     try {
       Uri? parallelPlayUri;
-      if (!effectiveTrack.isOffline && !effectiveTrack.isPlaylist) {
+      if (!state.onlineOnlyMode &&
+          !effectiveTrack.isOffline &&
+          !effectiveTrack.isPlaylist) {
         final progressive = await ref
             .read(offlineProvider.notifier)
             .startProgressiveDownload(effectiveTrack, promoteToActive: true);
@@ -859,6 +990,19 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> togglePlayPause() async {
     if (state.queue.isEmpty) return;
+    if (state.onlineOnlyMode) {
+      final bridge = _officialPlayerBridge;
+      if (bridge == null) return;
+      if (state.isPlaying) {
+        state = state.copyWith(isPlaying: false);
+        await bridge.pause();
+      } else {
+        state = state.copyWith(isPlaying: true);
+        await bridge.play();
+      }
+      _persistPlayerState();
+      return;
+    }
     final service = ref.read(audioPlaybackServiceProvider);
     try {
       if (state.isPlaying) {
@@ -914,6 +1058,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Future<void> seekRatio(double ratio) async {
     final clamped = ratio.clamp(0.0, 1.0);
     state = state.copyWith(progress: clamped);
+    if (state.onlineOnlyMode) {
+      final totalSeconds = state.duration.inMilliseconds / 1000.0;
+      if (_officialPlayerBridge != null && totalSeconds > 0) {
+        await _officialPlayerBridge!.seekToSeconds(totalSeconds * clamped);
+      }
+      _persistPlayerState();
+      return;
+    }
     await ref.read(audioPlaybackServiceProvider).seekRatio(clamped);
     _persistPlayerState();
   }
@@ -1051,6 +1203,44 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Future<void> setSkipThumbnails(bool skip) async {
     state = state.copyWith(skipThumbnails: skip);
     await ref.read(localStorageServiceProvider).saveSkipThumbnails(skip);
+  }
+
+  Future<void> setYoutubeApiKey(String key) async {
+    final trimmed = key.trim();
+    final nextOnlineOnly = trimmed.isEmpty ? false : state.onlineOnlyMode;
+    state = state.copyWith(
+      youtubeApiKey: trimmed,
+      onlineOnlyMode: nextOnlineOnly,
+    );
+    final storage = ref.read(localStorageServiceProvider);
+    await storage.saveYoutubeApiKey(trimmed);
+    if (trimmed.isEmpty && state.onlineOnlyMode != nextOnlineOnly) {
+      await storage.saveOnlineOnlyMode(false);
+    }
+    ref.read(snackBarNoticeProvider.notifier).show(
+          trimmed.isEmpty
+              ? 'Cleared YouTube API key.'
+              : 'Saved YouTube API key.',
+        );
+  }
+
+  Future<void> setOnlineOnlyMode(bool enabled) async {
+    state = state.copyWith(onlineOnlyMode: enabled);
+    await ref.read(localStorageServiceProvider).saveOnlineOnlyMode(enabled);
+    if (enabled) {
+      final activeProg = _activeProgressiveDownload;
+      _activeProgressiveDownload = null;
+      if (activeProg != null) {
+        unawaited(activeProg.cancel());
+      }
+      await ref.read(audioPlaybackServiceProvider).stop();
+      unawaited(ref.read(downloadQueueProvider.notifier).clearAllForOnlineOnly());
+    }
+    ref.read(snackBarNoticeProvider.notifier).show(
+          enabled
+              ? 'Online Only mode enabled. All downloads disabled.'
+              : 'Online Only mode disabled. Streaming servers & downloads enabled.',
+        );
   }
 }
 
@@ -1319,6 +1509,7 @@ class OfflineNotifier extends Notifier<OfflineState> {
     final storage = ref.read(localStorageServiceProvider);
     final songs = await storage.loadOfflineTracks();
     final playlists = await storage.loadPlaylists(offline: true);
+    if (!ref.mounted) return;
     state = state.copyWith(
       songs: songs ?? state.songs,
       playlists: playlists ?? state.playlists,
@@ -1363,16 +1554,28 @@ class OfflineNotifier extends Notifier<OfflineState> {
   Future<ProgressiveTrackDownload?> startProgressiveDownload(
     YouTubeItem item, {
     bool promoteToActive = false,
-  }) =>
-      ref
-          .read(downloadQueueProvider.notifier)
-          .enqueueSong(item, promoteToActive: promoteToActive);
+  }) {
+    if (ref.read(playerProvider).onlineOnlyMode) {
+      return Future.value(null);
+    }
+    return ref
+        .read(downloadQueueProvider.notifier)
+        .enqueueSong(item, promoteToActive: promoteToActive);
+  }
 
   Future<YouTubeItem?> downloadTrack(
     YouTubeItem item, {
     bool silentStart = false,
   }) async {
     if (item.isPlaylist) return null;
+    if (ref.read(playerProvider).onlineOnlyMode) {
+      if (!silentStart) {
+        ref.read(snackBarNoticeProvider.notifier).show(
+              'Downloads are disabled in Online Only mode.',
+            );
+      }
+      return null;
+    }
     final existing = state.songs.where((s) => s.id == item.id).firstOrNull;
     if (existing != null) {
       if (!silentStart) {
@@ -1960,7 +2163,11 @@ final audioPlaybackServiceProvider = Provider<AudioPlaybackService>((ref) {
 });
 
 final youtubeSearchServiceProvider = Provider<YouTubeSearchService>((ref) {
-  final service = KeylessYouTubeSearchService();
+  final onlineOnly = ref.watch(playerProvider.select((s) => s.onlineOnlyMode));
+  final apiKey = ref.watch(playerProvider.select((s) => s.youtubeApiKey));
+  final service = (onlineOnly && apiKey.trim().isNotEmpty)
+      ? YouTubeDataApiSearchService(apiKey: apiKey.trim())
+      : KeylessYouTubeSearchService();
   ref.onDispose(service.dispose);
   return service;
 });

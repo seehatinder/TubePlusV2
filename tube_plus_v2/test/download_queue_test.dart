@@ -95,7 +95,7 @@ void main() {
   test(
     'DownloadQueueNotifier executes sequentially, deduplicates, reorders, cancels, and recovers from errors',
     () async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({'tp_online_only_mode': false});
       final fakeService = _FakeOfflineDownloadService();
       final container = ProviderContainer(
         overrides: [
@@ -106,6 +106,7 @@ void main() {
       );
       addTearDown(container.dispose);
 
+      await container.read(playerProvider.notifier).setOnlineOnlyMode(false);
       final notifier = container.read(downloadQueueProvider.notifier);
 
       // 1. Enqueue first track -> starts immediately.

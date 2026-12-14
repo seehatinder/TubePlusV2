@@ -46,6 +46,12 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     bool promoteToActive = false,
   }) async {
     if (track.isPlaylist) return null;
+    if (ref.read(playerProvider).onlineOnlyMode) {
+      ref.read(snackBarNoticeProvider.notifier).show(
+            'Downloads are disabled in Online Only mode.',
+          );
+      return null;
+    }
 
     final offline = ref.read(offlineProvider);
     if (offline.songs.any((s) => s.id == track.id)) {
@@ -357,6 +363,13 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
       return updated.sublist(0, _maxHistoryItems);
     }
     return updated;
+  }
+
+  /// Cancels any active download and clears all queued songs when Online Only
+  /// mode is enabled.
+  Future<void> clearAllForOnlineOnly() async {
+    state = state.copyWith(queuedSongs: const []);
+    await cancelCurrentDownload(advanceQueue: false);
   }
 }
 

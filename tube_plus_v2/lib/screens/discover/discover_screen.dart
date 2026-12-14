@@ -87,11 +87,13 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                       ref.read(discoverProvider.notifier).playUrl(url);
                       context.go('/player');
                     },
-                    onDownloadPlaylist: (url) {
-                      ref
-                          .read(backendPlaylistDownloadProvider.notifier)
-                          .startPlaylistDownload(url);
-                    },
+                    onDownloadPlaylist: player.onlineOnlyMode
+                        ? null
+                        : (url) {
+                            ref
+                                .read(backendPlaylistDownloadProvider.notifier)
+                                .startPlaylistDownload(url);
+                          },
                   ),
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(48, 48),
@@ -445,21 +447,23 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                   downloadProgress: isDownloading
                       ? (dlQueue.currentDownload?.progress ?? 0.0)
                       : 0.0,
-                  onSaveOffline: item.isPlaylist
-                      ? () => ref
-                          .read(backendPlaylistDownloadProvider.notifier)
-                          .startPlaylistDownload(
-                            'https://www.youtube.com/playlist?list=${item.id}',
-                          )
-                      : () => ref
-                          .read(downloadQueueProvider.notifier)
-                          .enqueueSong(item),
-                  onCancelDownload: item.isPlaylist
+                  onSaveOffline: player.onlineOnlyMode
+                      ? null
+                      : item.isPlaylist
+                          ? () => ref
+                              .read(backendPlaylistDownloadProvider.notifier)
+                              .startPlaylistDownload(
+                                'https://www.youtube.com/playlist?list=${item.id}',
+                              )
+                          : () => ref
+                              .read(downloadQueueProvider.notifier)
+                              .enqueueSong(item),
+                  onCancelDownload: (player.onlineOnlyMode || item.isPlaylist)
                       ? null
                       : () => ref
                           .read(downloadQueueProvider.notifier)
                           .cancelOrRemove(item.id),
-                  onDeleteOffline: item.isPlaylist
+                  onDeleteOffline: (player.onlineOnlyMode || item.isPlaylist)
                       ? null
                       : () => ref
                           .read(offlineProvider.notifier)

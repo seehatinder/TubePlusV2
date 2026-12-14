@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local build-time secrets (never commit)
+.env.json
+.env.*.json

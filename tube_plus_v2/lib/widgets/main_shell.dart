@@ -355,7 +355,13 @@ class _TopServerBar extends ConsumerWidget {
         track != null && (track.isOffline || track.isDirectUrl);
 
     final String statusText;
-    if (player.isBuffering && !isOfflineOrDirect) {
+    if (player.onlineOnlyMode) {
+      statusText = player.isBuffering
+          ? 'Buffering via Official YouTube Player…'
+          : player.isPlaying
+              ? 'Playing via Official YouTube Player'
+              : 'Online Only · Official YouTube';
+    } else if (player.isBuffering && !isOfflineOrDirect) {
       statusText = 'Buffering from ${selectedServer.label}…';
     } else if (player.isPlaying && !isOfflineOrDirect) {
       statusText = 'Streaming from ${selectedServer.label}';
@@ -409,26 +415,71 @@ class _TopServerBar extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 8),
-          DropdownButtonHideUnderline(
-            child: DropdownButton<StreamServerPreset>(
-              value: selectedServer,
-              isDense: true,
-              borderRadius: BorderRadius.circular(12),
-              dropdownColor: colorScheme.surfaceContainerHigh,
-              style: textTheme.labelMedium?.copyWith(
-                color: colorScheme.onSurface,
-              ),
-              items: [
-                for (final server in StreamServerPreset.values)
-                  DropdownMenuItem<StreamServerPreset>(
-                    value: server,
-                    child: Text(server.label),
+          IgnorePointer(
+            ignoring: player.onlineOnlyMode,
+            child: Opacity(
+              opacity: player.onlineOnlyMode ? 0.45 : 1.0,
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<StreamServerPreset>(
+                  value: selectedServer,
+                  isDense: true,
+                  borderRadius: BorderRadius.circular(12),
+                  dropdownColor: colorScheme.surfaceContainerHigh,
+                  style: textTheme.labelMedium?.copyWith(
+                    color: colorScheme.onSurface,
                   ),
+                  items: [
+                    for (final server in StreamServerPreset.values)
+                      DropdownMenuItem<StreamServerPreset>(
+                        value: server,
+                        child: Text(server.label),
+                      ),
+                  ],
+                  onChanged: player.onlineOnlyMode
+                      ? null
+                      : (server) {
+                          if (server == null) return;
+                          unawaited(
+                            selectStreamServerWithPrompt(context, ref, server),
+                          );
+                        },
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: player.onlineOnlyMode
+                ? 'Online Only ON (Official YouTube, server list disabled)'
+                : 'Online Only OFF (Using selected server)',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Online',
+                  style: textTheme.labelSmall?.copyWith(
+                    color: player.onlineOnlyMode
+                        ? colorScheme.secondary
+                        : colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                SizedBox(
+                  height: 28,
+                  child: FittedBox(
+                    fit: BoxFit.contain,
+                    child: Switch(
+                      value: player.onlineOnlyMode,
+                      onChanged: (enabled) => unawaited(
+                        ref
+                            .read(playerProvider.notifier)
+                            .setOnlineOnlyMode(enabled),
+                      ),
+                    ),
+                  ),
+                ),
               ],
-              onChanged: (server) {
-                if (server == null) return;
-                unawaited(selectStreamServerWithPrompt(context, ref, server));
-              },
             ),
           ),
         ],

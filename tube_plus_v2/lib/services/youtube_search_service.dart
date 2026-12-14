@@ -258,3 +258,244 @@ class KeylessYouTubeSearchService implements YouTubeSearchService {
     _http.close();
   }
 }
+
+/// Official YouTube Data API v3 search implementation used when Online Only
+/// mode is enabled with a user-provided API key.
+class YouTubeDataApiSearchService implements YouTubeSearchService {
+  YouTubeDataApiSearchService({
+    required this.apiKey,
+    http.Client? client,
+  }) : _http = client ?? http.Client();
+
+  final String apiKey;
+  final http.Client _http;
+
+  @override
+  Future<List<YouTubeItem>> search(
+    String query, {
+    required DiscoverContentFilter filter,
+    required DiscoverSortOrder sortOrder,
+  }) async {
+    final trimmedKey = apiKey.trim();
+    if (trimmedKey.isEmpty) {
+      throw const YouTubeSearchException(
+        'YouTube API key is missing. Add one in Usage & Settings.',
+      );
+    }
+
+    final typeParam = switch (filter) {
+      DiscoverContentFilter.all => 'video,playlist',
+      DiscoverContentFilter.videos => 'video',
+      DiscoverContentFilter.playlists => 'playlist',
+    };
+    final orderParam = switch (sortOrder) {
+      DiscoverSortOrder.relevance => 'relevance',
+      DiscoverSortOrder.views => 'viewCount',
+      DiscoverSortOrder.date => 'date',
+    };
+
+    try {
+      final searchUri = Uri.https(
+        'www.googleapis.com',
+        '/youtube/v3/search',
+        {
+          'part': 'snippet',
+          'q': query,
+          'maxResults': '25',
+          'type': typeParam,
+          'order': orderParam,
+          'key': trimmedKey,
+        },
+      );
+      final response = await _http.get(searchUri);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final msg = _extractApiError(response.body) ??
+            'YouTube Data API returned HTTP ${response.statusCode}.';
+        throw YouTubeSearchException(msg);
+      }
+
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final rawItems = (decoded['items'] as List<dynamic>? ?? const []);
+      final videoIds = <String>[];
+      final parsed = <YouTubeItem>[];
+
+      for (final entry in rawItems.whereType<Map>()) {
+        final idMap = entry['id'] as Map?;
+        final snippet = entry['snippet'] as Map?;
+        if (idMap == null || snippet == null) continue;
+
+        final kind = idMap['kind'] as String? ?? '';
+        final isPlaylist = kind == 'youtube#playlist';
+        final id = isPlaylist
+            ? (idMap['playlistId'] as String? ?? '')
+            : (idMap['videoId'] as String? ?? '');
+        if (id.isEmpty) continue;
+
+        final title = (snippet['title'] as String? ?? '').trim();
+        final channel = (snippet['channelTitle'] as String? ?? 'YouTube').trim();
+        final publishedAt =
+            DateTime.tryParse(snippet['publishedAt'] as String? ?? '') ??
+                DateTime.now();
+        final thumbs = snippet['thumbnails'] as Map?;
+        final thumbUrl = (thumbs?['high']?['url'] ??
+                thumbs?['medium']?['url'] ??
+                thumbs?['default']?['url'] ??
+                (!isPlaylist ? 'https://i.ytimg.com/vi/$id/hqdefault.jpg' : ''))
+            .toString();
+
+        if (!isPlaylist) videoIds.add(id);
+        parsed.add(
+          YouTubeItem(
+            id: id,
+            title: title.isEmpty ? 'Untitled' : title,
+            channel: channel.isEmpty ? 'YouTube' : channel,
+            thumbnailUrl: thumbUrl,
+            publishedAt: publishedAt,
+            publishedLabel: isPlaylist ? 'Playlist' : null,
+            isPlaylist: isPlaylist,
+          ),
+        );
+      }
+
+      if (videoIds.isEmpty) return parsed;
+
+      final durations = await _fetchVideoDurations(videoIds, trimmedKey);
+      if (durations.isEmpty) return parsed;
+
+      return [
+        for (final item in parsed)
+          if (!item.isPlaylist && durations.containsKey(item.id))
+            item.copyWith(durationLabel: durations[item.id])
+          else
+            item,
+      ];
+    } on YouTubeSearchException {
+      rethrow;
+    } catch (e, s) {
+      AppLogger.error('YouTubeDataApi', 'Search failed for "$query"', e, s);
+      throw YouTubeSearchException('YouTube Data API search failed: $e');
+    }
+  }
+
+  Future<Map<String, String>> _fetchVideoDurations(
+    List<String> videoIds,
+    String key,
+  ) async {
+    try {
+      final uri = Uri.https(
+        'www.googleapis.com',
+        '/youtube/v3/videos',
+        {
+          'part': 'contentDetails',
+          'id': videoIds.join(','),
+          'key': key,
+        },
+      );
+      final response = await _http.get(uri);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return const {};
+      }
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      final items = (decoded['items'] as List<dynamic>? ?? const []);
+      final result = <String, String>{};
+      for (final entry in items.whereType<Map>()) {
+        final id = entry['id'] as String?;
+        final iso = entry['contentDetails']?['duration'] as String?;
+        if (id != null && iso != null) {
+          final formatted = _formatIsoDuration(iso);
+          if (formatted.isNotEmpty) result[id] = formatted;
+        }
+      }
+      return result;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static String _formatIsoDuration(String iso) {
+    final match = RegExp(r'^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$').firstMatch(iso);
+    if (match == null) return '';
+    final hours = int.tryParse(match.group(1) ?? '') ?? 0;
+    final mins = int.tryParse(match.group(2) ?? '') ?? 0;
+    final secs = int.tryParse(match.group(3) ?? '') ?? 0;
+    if (hours > 0) {
+      return '$hours:${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+    }
+    return '$mins:${secs.toString().padLeft(2, '0')}';
+  }
+
+  String? _extractApiError(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        final message = decoded['error']?['message'] as String?;
+        if (message != null && message.isNotEmpty) return message;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<YouTubeItem>> fetchPlaylistTracks(String playlistId) async {
+    final trimmedKey = apiKey.trim();
+    if (trimmedKey.isEmpty) {
+      throw const YouTubeSearchException(
+        'YouTube API key is missing. Add one in Usage & Settings.',
+      );
+    }
+    final uri = Uri.https(
+      'www.googleapis.com',
+      '/youtube/v3/playlistItems',
+      {
+        'part': 'snippet,contentDetails',
+        'maxResults': '50',
+        'playlistId': playlistId,
+        'key': trimmedKey,
+      },
+    );
+    final response = await _http.get(uri);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final msg = _extractApiError(response.body) ??
+          'YouTube playlistItems API returned HTTP ${response.statusCode}.';
+      throw StateError(msg);
+    }
+    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final rawItems = (decoded['items'] as List<dynamic>? ?? const []);
+    final items = <YouTubeItem>[];
+    for (final entry in rawItems.whereType<Map>()) {
+      final snippet = entry['snippet'] as Map?;
+      final contentDetails = entry['contentDetails'] as Map?;
+      final videoId = (contentDetails?['videoId'] ??
+              snippet?['resourceId']?['videoId'])
+          as String?;
+      if (videoId == null || videoId.isEmpty) continue;
+      final title = (snippet?['title'] as String? ?? '').trim();
+      if (title.isEmpty || title == 'Deleted video' || title == 'Private video') {
+        continue;
+      }
+      final channel = (snippet?['videoOwnerChannelTitle'] ??
+              snippet?['channelTitle'] ??
+              'YouTube')
+          .toString();
+      final thumbs = snippet?['thumbnails'] as Map?;
+      final thumbUrl = (thumbs?['high']?['url'] ??
+              thumbs?['medium']?['url'] ??
+              'https://i.ytimg.com/vi/$videoId/hqdefault.jpg')
+          .toString();
+      items.add(
+        YouTubeItem(
+          id: videoId,
+          title: title,
+          channel: channel,
+          thumbnailUrl: thumbUrl,
+          publishedAt: DateTime.now(),
+        ),
+      );
+    }
+    return items;
+  }
+
+  @override
+  void dispose() {
+    _http.close();
+  }
+}

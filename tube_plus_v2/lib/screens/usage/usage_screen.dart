@@ -343,30 +343,63 @@ class _UsageScreenState extends ConsumerState<UsageScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Text('AUDIO STREAM SERVER', style: textTheme.labelSmall),
-              const SizedBox(height: 8),
-              DropdownButtonFormField<StreamServerPreset>(
-                key: ValueKey(selectedServer),
-                initialValue: selectedServer,
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: colorScheme.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide(color: colorScheme.outlineVariant),
-                  ),
-                ),
-                items: [
-                  for (final server in StreamServerPreset.values)
-                    DropdownMenuItem<StreamServerPreset>(
-                      value: server,
-                      child: Text(server.label),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'AUDIO STREAM SERVER',
+                      style: textTheme.labelSmall,
                     ),
+                  ),
+                  Text(
+                    'Online Only',
+                    style: textTheme.labelMedium?.copyWith(
+                      color: player.onlineOnlyMode
+                          ? colorScheme.secondary
+                          : colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Switch(
+                    value: player.onlineOnlyMode,
+                    onChanged: (enabled) => unawaited(
+                      ref
+                          .read(playerProvider.notifier)
+                          .setOnlineOnlyMode(enabled),
+                    ),
+                  ),
                 ],
-                onChanged: (server) {
-                  if (server == null) return;
-                  unawaited(selectStreamServerWithPrompt(context, ref, server));
-                },
+              ),
+              const SizedBox(height: 8),
+              Opacity(
+                opacity: player.onlineOnlyMode ? 0.5 : 1.0,
+                child: DropdownButtonFormField<StreamServerPreset>(
+                  key: ValueKey('${selectedServer.name}-${player.onlineOnlyMode}'),
+                  initialValue: selectedServer,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: colorScheme.surfaceContainerHigh,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: colorScheme.outlineVariant),
+                    ),
+                  ),
+                  items: [
+                    for (final server in StreamServerPreset.values)
+                      DropdownMenuItem<StreamServerPreset>(
+                        value: server,
+                        child: Text(server.label),
+                      ),
+                  ],
+                  onChanged: player.onlineOnlyMode
+                      ? null
+                      : (server) {
+                          if (server == null) return;
+                          unawaited(
+                            selectStreamServerWithPrompt(context, ref, server),
+                          );
+                        },
+                ),
               ),
             ],
             ),

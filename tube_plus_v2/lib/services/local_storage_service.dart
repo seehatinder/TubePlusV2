@@ -18,6 +18,8 @@ class LocalStorageService {
   static const _kStreamProxyUrl = 'tp_stream_proxy_url';
   static const _kLastPlayerState = 'tp_last_player_state';
   static const _kDeleteWithoutConfirm = 'tp_delete_without_confirm';
+  static const _kOnlineOnlyMode = 'tp_online_only_mode';
+  static const _kYoutubeApiKey = 'tp_youtube_api_key';
 
   Future<ThemeMode> loadThemeMode() async {
     final prefs = await SharedPreferences.getInstance();
@@ -160,6 +162,30 @@ class LocalStorageService {
   Future<void> saveDeleteWithoutConfirm(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kDeleteWithoutConfirm, value);
+  }
+
+  Future<bool> loadOnlineOnlyMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_kOnlineOnlyMode) ?? true;
+  }
+
+  Future<void> saveOnlineOnlyMode(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kOnlineOnlyMode, value);
+  }
+
+  static const defaultYoutubeApiKey =
+      String.fromEnvironment('YOUTUBE_API_KEY');
+
+  Future<String> loadYoutubeApiKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_kYoutubeApiKey)?.trim() ?? '';
+    return saved.isNotEmpty ? saved : defaultYoutubeApiKey;
+  }
+
+  Future<void> saveYoutubeApiKey(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kYoutubeApiKey, key);
   }
 
   Future<void> saveLastPlayerState({
